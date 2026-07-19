@@ -1,0 +1,6 @@
+{
+  "name": "MeshTalk",
+  "description": "Bluetooth mesh walkie-talkie for remote communication with end-to-end encryption and ultra low-power mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
