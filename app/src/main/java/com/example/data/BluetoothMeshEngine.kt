@@ -34,6 +34,7 @@ class BluetoothMeshEngine(
     
     // Core Service UUID for our Custom encrypted Walkie-Talkie Mesh Network
     private val MESH_SERVICE_UUID = UUID.fromString("f03e12a4-bc32-4d22-8df2-ef0218b829cc")
+    private val MESH_CHARACTERISTIC_UUID = UUID.fromString("f03e12a5-bc32-4d22-8df2-ef0218b829cc")
 
     // Bluetooth system adaptors
     private var bluetoothAdapter: BluetoothAdapter? = null
@@ -41,6 +42,8 @@ class BluetoothMeshEngine(
     private var bleAdvertiser: BluetoothLeAdvertiser? = null
     private var gattServer: android.bluetooth.BluetoothGattServer? = null
     private var bluetoothManager: BluetoothManager? = null
+
+    private val discoveredDevices = mutableMapOf<String, android.bluetooth.BluetoothDevice>()
 
     // Engine States
     private val _isBluetoothSupported = MutableStateFlow(false)
@@ -134,7 +137,7 @@ class BluetoothMeshEngine(
             gattServer = bluetoothManager?.openGattServer(context, gattServerCallback)
             val service = android.bluetooth.BluetoothGattService(MESH_SERVICE_UUID, android.bluetooth.BluetoothGattService.SERVICE_TYPE_PRIMARY)
             val characteristic = android.bluetooth.BluetoothGattCharacteristic(
-                UUID.randomUUID(),
+                MESH_CHARACTERISTIC_UUID,
                 android.bluetooth.BluetoothGattCharacteristic.PROPERTY_READ or android.bluetooth.BluetoothGattCharacteristic.PROPERTY_WRITE,
                 android.bluetooth.BluetoothGattCharacteristic.PERMISSION_READ or android.bluetooth.BluetoothGattCharacteristic.PERMISSION_WRITE
             )
@@ -207,6 +210,8 @@ class BluetoothMeshEngine(
                 val name = try { device.name ?: "Unknown Peer" } catch (e: SecurityException) { "Secured Peer" }
                 val mac = device.address
 
+                discoveredDevices[mac] = device
+
                 // Update peer list reactively based on BLE Advertisement
                 externalScope.launch(Dispatchers.IO) {
                     val peer = MeshPeer(
@@ -259,10 +264,92 @@ class BluetoothMeshEngine(
                     Log.e(TAG, "Missing BLUETOOTH_CONNECT permission to send GATT response")
                 }
             }
+            if (value != null && value.isNotEmpty()) {
+                externalScope.launch(Dispatchers.IO) {
+                    try {
+                        val payloadStr = String(value, Charsets.UTF_8)
+                        val parts = payloadStr.split("|")
+                        if (parts.size == 5) {
+                            val msg = ChatMessage(
+                                senderName = parts[1],
+                                senderId = parts[1],
+                                payloadEncrypted = parts[3],
+                                timestamp = parts[4].toLong(),
+                                encryptionKeyName = parts[2]
+                            )
+                            repository.insertMessage(msg)
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error parsing incoming message: ${e.message}")
+                    }
+                }
+            }
         }
     }
 
     // --- MESH SIMULATOR ENGINE ---
+
+    suspend fun broadcastRealMessage(msg: ChatMessage) {
+        val payloadStr = "${msg.id}|${msg.senderId}|${msg.encryptionKeyName}|${msg.payloadEncrypted}|${msg.timestamp}"
+        val payloadBytes = payloadStr.toByteArray(Charsets.UTF_8)
+
+        val devices = discoveredDevices.values.toList()
+        for (device in devices) {
+            try {
+                val gattCallback = object : android.bluetooth.BluetoothGattCallback() {
+                    override fun onConnectionStateChange(gatt: android.bluetooth.BluetoothGatt?, status: Int, newState: Int) {
+                        if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) {
+                            try {
+                                gatt?.requestMtu(512)
+                            } catch (e: SecurityException) {
+                                Log.e(TAG, "Missing connect permission for requestMtu")
+                            }
+                        } else if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
+                            try {
+                                gatt?.close()
+                            } catch (e: SecurityException) {}
+                        }
+                    }
+
+                    override fun onMtuChanged(gatt: android.bluetooth.BluetoothGatt?, mtu: Int, status: Int) {
+                        try {
+                            gatt?.discoverServices()
+                        } catch (e: SecurityException) {
+                            Log.e(TAG, "Missing connect permission for discoverServices")
+                        }
+                    }
+
+                    override fun onServicesDiscovered(gatt: android.bluetooth.BluetoothGatt?, status: Int) {
+                        if (status == android.bluetooth.BluetoothGatt.GATT_SUCCESS) {
+                            val service = gatt?.getService(MESH_SERVICE_UUID)
+                            val characteristic = service?.getCharacteristic(MESH_CHARACTERISTIC_UUID)
+                            if (characteristic != null) {
+                                characteristic.value = payloadBytes
+                                try {
+                                    gatt.writeCharacteristic(characteristic)
+                                } catch (e: SecurityException) {
+                                    Log.e(TAG, "Missing connect permission for writeCharacteristic")
+                                }
+                            } else {
+                                try { gatt?.close() } catch (e: SecurityException) {}
+                            }
+                        } else {
+                            try { gatt?.close() } catch (e: SecurityException) {}
+                        }
+                    }
+
+                    override fun onCharacteristicWrite(gatt: android.bluetooth.BluetoothGatt?, characteristic: android.bluetooth.BluetoothGattCharacteristic?, status: Int) {
+                        try { gatt?.close() } catch (e: SecurityException) {}
+                    }
+                }
+                device.connectGatt(context, false, gattCallback)
+            } catch (e: SecurityException) {
+                Log.e(TAG, "SecurityException in connectGatt: ${e.message}")
+            } catch (e: Exception) {
+                Log.e(TAG, "Exception connecting: ${e.message}")
+            }
+        }
+    }
 
     private fun startSimulation() {
         simulationJob?.cancel()

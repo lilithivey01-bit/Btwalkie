@@ -1,5 +1,7 @@
 package com.example.data
 
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,11 +16,25 @@ class MeshRepository(
     private val _groupKey = MutableStateFlow("SIERRA-DELTA-MESH-9")
     val groupKey: StateFlow<String> = _groupKey.asStateFlow()
 
-    private val _callSign = MutableStateFlow("ECHO-LEADER")
+    private val _callSign = MutableStateFlow("UNKNOWN")
     val callSign: StateFlow<String> = _callSign.asStateFlow()
 
-    private val _myId = MutableStateFlow("ME-99X")
+    private val _myId = MutableStateFlow("UNKNOWN")
     val myId: StateFlow<String> = _myId.asStateFlow()
+
+    init {
+        // Load initial profile data
+        kotlinx.coroutines.GlobalScope.launch {
+            val profile = contactDao.getLocalProfile()
+            if (profile != null) {
+                _callSign.value = profile.username
+                _myId.value = profile.deviceId
+            } else {
+                val dId = generateRandomDeviceId()
+                _myId.value = dId
+            }
+        }
+    }
 
     val localProfile: Flow<LocalProfile> = contactDao.getLocalProfileFlow()
         .map { it ?: LocalProfile() }
@@ -40,7 +56,8 @@ class MeshRepository(
     suspend fun saveLocalProfile(username: String, avatar: String, isPrivate: Boolean) {
         _callSign.value = username
         val existing = contactDao.getLocalProfile()
-        val dId = existing?.deviceId ?: generateRandomDeviceId()
+        val dId = existing?.deviceId ?: _myId.value
+        _myId.value = dId
         val profile = LocalProfile(username = username, avatarEmoji = avatar, isPrivate = isPrivate, deviceId = dId)
         contactDao.insertLocalProfile(profile)
     }
@@ -67,7 +84,7 @@ class MeshRepository(
     val allMessages: Flow<List<ChatMessage>> = chatDao.getAllMessages()
     val allPeers: Flow<List<MeshPeer>> = peerDao.getAllPeers()
 
-    suspend fun sendTextMessage(text: String) {
+    suspend fun sendTextMessage(text: String): ChatMessage {
         val encrypted = MeshCrypto.encrypt(text, _groupKey.value)
         val msg = ChatMessage(
             senderName = _callSign.value,
@@ -77,9 +94,10 @@ class MeshRepository(
             encryptionKeyName = _groupKey.value
         )
         chatDao.insertMessage(msg)
+        return msg
     }
 
-    suspend fun sendVoiceMessage(audioPath: String, durationSec: Int) {
+    suspend fun sendVoiceMessage(audioPath: String, durationSec: Int): ChatMessage {
         val transcript = "Voice Memo [${durationSec}s]"
         val encrypted = MeshCrypto.encrypt(transcript, _groupKey.value)
         val msg = ChatMessage(
@@ -92,6 +110,7 @@ class MeshRepository(
             encryptionKeyName = _groupKey.value
         )
         chatDao.insertMessage(msg)
+        return msg
     }
 
     suspend fun receiveSimulatedMessage(senderName: String, senderId: String, text: String, isVoice: Boolean = false, audioPath: String? = null, durationSec: Int = 0) {
@@ -105,6 +124,10 @@ class MeshRepository(
             durationSec = durationSec,
             encryptionKeyName = _groupKey.value
         )
+        chatDao.insertMessage(msg)
+    }
+
+    suspend fun insertMessage(msg: ChatMessage) {
         chatDao.insertMessage(msg)
     }
 

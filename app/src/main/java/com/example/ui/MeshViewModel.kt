@@ -136,7 +136,10 @@ class MeshViewModel(
     fun sendText(text: String) {
         if (text.isBlank()) return
         viewModelScope.launch {
-            repository.sendTextMessage(text)
+            val msg = repository.sendTextMessage(text)
+            if (isPhysicalMeshRunning.value) {
+                bleEngine.broadcastRealMessage(msg)
+            }
         }
     }
 
@@ -171,7 +174,10 @@ class MeshViewModel(
         
         if (finalFile != null && finalFile.exists() && duration > 0) {
             viewModelScope.launch {
-                repository.sendVoiceMessage(finalFile.absolutePath, duration)
+                val msg = repository.sendVoiceMessage(finalFile.absolutePath, duration)
+                if (isPhysicalMeshRunning.value) {
+                    bleEngine.broadcastRealMessage(msg)
+                }
             }
         }
         currentRecordingFile = null
