@@ -2299,6 +2299,7 @@ fun TacticalSetupScreen(viewModel: MeshViewModel) {
         // BATTERY EXEMPTION / PROCESS PROTECTION
         item {
             val context = LocalContext.current
+            val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
             var isIgnoringBatteryOptimizations by remember {
                 mutableStateOf(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -2308,6 +2309,23 @@ fun TacticalSetupScreen(viewModel: MeshViewModel) {
                         true
                     }
                 )
+            }
+
+            DisposableEffect(lifecycleOwner) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                        isIgnoringBatteryOptimizations = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                            pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                        } else {
+                            true
+                        }
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                }
             }
 
             Card(

@@ -32,8 +32,8 @@ Look, if you’re reading this, you’re either lost in a forest, hiding from so
 - **Local SQLite Store**: Powered by **Room Database**, everything you say (or get sent) is securely saved on your device.
 - **Instant Keyword Search**: Type a few letters in the search bar of the active chat to instantly find where someone promised they'd bring the extra rations and then didn't. Filter by sender or keyword.
 
-### 7. 📡 Smart Emulator Detection
-- **Simulation Control Auto-Hide**: All those handy "Simulate Text" and "Simulate Voice" buttons are wonderful when you're sitting in Google AI Studio's browser, but they look stupid in production. The app automatically detects if it is running in an emulator. If it is, simulator toggles appear. If you're on a real physical phone, they vanish into thin air. Magic.
+### 7. 🔋 Process Protection (Because Android loves to kill background tasks)
+- **Battery Optimization Exemption**: Uses the `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` system intent to prompt the user to exclude the app from aggressive Android power management. This guarantees that your offline peer-to-peer walkie-talkie keeps advertising and listening in the background, rather than letting the OS silently put it out of its misery to save 0.02% battery.
 
 ---
 
