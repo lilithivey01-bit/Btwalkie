@@ -37,6 +37,18 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
         }
 
+        // Start the MeshService
+        val serviceIntent = Intent(this, MeshService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                startForegroundService(serviceIntent)
+            } catch (e: Exception) {
+                // Ignore if we lack permissions to start foreground service right away
+            }
+        } else {
+            startService(serviceIntent)
+        }
+
         enableEdgeToEdge()
         setContent {
             MyApplicationTheme {

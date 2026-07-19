@@ -49,7 +49,15 @@ class MeshService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
-        startForeground(PERMANENT_NOTIFICATION_ID, buildPermanentNotification())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                startForeground(PERMANENT_NOTIFICATION_ID, buildPermanentNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } catch (e: Exception) {
+                startForeground(PERMANENT_NOTIFICATION_ID, buildPermanentNotification())
+            }
+        } else {
+            startForeground(PERMANENT_NOTIFICATION_ID, buildPermanentNotification())
+        }
         observeDatabase()
     }
 
