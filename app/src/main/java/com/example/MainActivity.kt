@@ -18,10 +18,7 @@ import com.example.ui.theme.MyApplicationTheme
 class MainActivity : ComponentActivity() {
 
     private val db by lazy {
-        Room.databaseBuilder(
-            applicationContext,
-            MeshDatabase::class.java, "meshtalk_database"
-        ).fallbackToDestructiveMigration().build()
+        MeshDatabase.getDatabase(applicationContext)
     }
 
     private val repository by lazy {
@@ -38,14 +35,6 @@ class MainActivity : ComponentActivity() {
         // Request notification permissions for Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
-        }
-
-        // Start the MeshService foreground service to maintain connection and receive notifications
-        val serviceIntent = Intent(this, MeshService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(serviceIntent)
-        } else {
-            startService(serviceIntent)
         }
 
         enableEdgeToEdge()

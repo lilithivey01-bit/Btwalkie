@@ -79,10 +79,11 @@ class MeshViewModel(
     }
 
     init {
-        // Collect localProfile and update repository CallSign
+        // Collect localProfile and update repository CallSign and MyId
         viewModelScope.launch {
             repository.localProfile.collect { profile ->
                 repository.updateCallSign(profile.username)
+                repository.updateMyId(profile.deviceId)
             }
         }
     }

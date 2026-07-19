@@ -14,6 +14,7 @@ import androidx.room.Room
 import com.example.data.ChatMessage
 import com.example.data.MeshDatabase
 import com.example.data.MeshRepository
+import com.example.data.MeshCrypto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,10 +28,7 @@ class MeshService : Service() {
     private val scope = CoroutineScope(Dispatchers.IO + job)
 
     private val db by lazy {
-        Room.databaseBuilder(
-            applicationContext,
-            MeshDatabase::class.java, "meshtalk_database"
-        ).fallbackToDestructiveMigration().build()
+        MeshDatabase.getDatabase(applicationContext)
     }
 
     private val repository by lazy {
@@ -183,7 +181,8 @@ class MeshService : Service() {
         }
         val pendingIntent = PendingIntent.getActivity(this, 1, intent, pendingIntentFlags)
 
-        val text = if (message.isVoice) "Sent a voice message" else message.payloadDecrypted
+        val decryptedText = MeshCrypto.decrypt(message.payloadEncrypted, repository.groupKey.value)
+        val text = if (message.isVoice) "Sent a voice message" else decryptedText
 
         val notification = NotificationCompat.Builder(this, EVENT_CHANNEL_ID)
             .setContentTitle("New message from ${message.senderName}")

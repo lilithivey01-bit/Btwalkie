@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.ChatMessage
 import com.example.data.MeshPeer
 import com.example.data.MeshCrypto
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.foundation.BorderStroke
 import com.example.ui.MeshViewModel
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
@@ -145,6 +147,15 @@ fun MeshTalkApp(viewModel: MeshViewModel) {
             }
         } else {
             // Permissions granted. Render application interface
+            val context = LocalContext.current
+            LaunchedEffect(Unit) {
+                val serviceIntent = Intent(context, com.example.MeshService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(serviceIntent)
+                } else {
+                    context.startService(serviceIntent)
+                }
+            }
             MainTacticalInterface(viewModel)
         }
     }
@@ -426,6 +437,8 @@ fun RadioChatScreen(viewModel: MeshViewModel) {
     val playingMessageId by viewModel.playingMessageId.collectAsState()
     val lowPowerActive by viewModel.lowPowerMode.collectAsState()
     val searchQuery by viewModel.messageSearchQuery.collectAsState()
+    val peers by viewModel.peers.collectAsState()
+    val myId by viewModel.myId.collectAsState()
     
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -442,12 +455,15 @@ fun RadioChatScreen(viewModel: MeshViewModel) {
         label = "glowing"
     )
 
-    val filteredMessages = if (searchQuery.isBlank()) {
-        messages
-    } else {
-        messages.filter {
-            it.payloadDecrypted.contains(searchQuery, ignoreCase = true) ||
-            it.senderName.contains(searchQuery, ignoreCase = true)
+    val filteredMessages = remember(messages, searchQuery, groupKey) {
+        if (searchQuery.isBlank()) {
+            messages
+        } else {
+            messages.filter {
+                val decrypted = MeshCrypto.decrypt(it.payloadEncrypted, groupKey)
+                decrypted.contains(searchQuery, ignoreCase = true) ||
+                it.senderName.contains(searchQuery, ignoreCase = true)
+            }
         }
     }
 
@@ -481,8 +497,9 @@ fun RadioChatScreen(viewModel: MeshViewModel) {
                     fontSize = 11.sp,
                     color = if (lowPowerActive) TacticalAmber else TacticalGreen
                 )
+                val activePeersCount = peers.count { it.status == "ACTIVE" }
                 Text(
-                    text = "STATUS: 3 PEERS IN RANGE",
+                    text = "STATUS: $activePeersCount PEERS IN RANGE",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
                     color = TacticalTextMuted
@@ -588,14 +605,15 @@ fun RadioChatScreen(viewModel: MeshViewModel) {
                     }
                 }
             } else {
-                items(filteredMessages) { message ->
+                items(filteredMessages, key = { it.id }) { message ->
                     ChatMessageCard(
                         message = message,
                         isPlaying = playingMessageId == message.id,
                         onPlayClick = { viewModel.playAudio(message) },
                         onStopClick = { viewModel.stopPlayback() },
                         groupKey = groupKey,
-                        lowPowerActive = lowPowerActive
+                        lowPowerActive = lowPowerActive,
+                        myId = myId
                     )
                 }
             }
@@ -793,16 +811,17 @@ fun ChatMessageCard(
     onPlayClick: () -> Unit,
     onStopClick: () -> Unit,
     groupKey: String,
-    lowPowerActive: Boolean
+    lowPowerActive: Boolean,
+    myId: String
 ) {
-    val isMe = message.senderId == "ME-99X"
+    val isMe = message.senderId == myId
     
-    // Attempt key check
-    val isKeyMatch = message.encryptionKeyName == groupKey
-    val displayPayload = if (isKeyMatch) {
-        message.payloadDecrypted
-    } else {
+    // Attempt key check - decrypted dynamically and remembered
+    val displayPayload = remember(message.payloadEncrypted, groupKey) {
         MeshCrypto.decrypt(message.payloadEncrypted, groupKey)
+    }
+    val isKeyMatch = remember(displayPayload) {
+        !displayPayload.startsWith("[Decryption failed")
     }
 
     val bubbleColor = if (isMe) {
@@ -940,8 +959,8 @@ fun ChatMessageCard(
                     color = TacticalTextMuted.copy(alpha = 0.6f)
                 )
                 
-                val sdf = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
-                val timeString = sdf.format(java.util.Date(message.timestamp))
+                val sdf = remember { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US) }
+                val timeString = remember(message.timestamp) { sdf.format(java.util.Date(message.timestamp)) }
                 Text(
                     text = timeString,
                     fontFamily = FontFamily.Monospace,
@@ -959,6 +978,9 @@ fun ChatMessageCard(
 fun MeshMapScreen(viewModel: MeshViewModel) {
     val peers by viewModel.peers.collectAsState()
     val lowPowerActive by viewModel.lowPowerMode.collectAsState()
+    val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
+    val isPhysicalMeshRunning by viewModel.isPhysicalMeshRunning.collectAsState()
+    val myId by viewModel.myId.collectAsState()
     
     val pulseTransition = rememberInfiniteTransition(label = "pulse")
     val radarSweep by pulseTransition.animateFloat(
@@ -1073,52 +1095,101 @@ fun MeshMapScreen(viewModel: MeshViewModel) {
                     radius = 10f * scalePulse,
                     center = center
                 )
-                
-                // Draw peer locations mathematically mapping hops
-                // SIERRA-01 (1 Hop, Direct, close)
-                val p1 = Offset(center.x - 100f, center.y - 60f)
-                // CANYON-02 (2 Hops, relayed through SIERRA-01)
-                val p2 = Offset(center.x - 210f, center.y - 120f)
-                // DELTA-BASE (3 Hops, further out)
-                val p3 = Offset(center.x + 130f, center.y + 110f)
 
-                // Draw routing connection lines
-                // Me -> Sierra-01
-                drawLine(
-                    color = radarColor.copy(alpha = 0.8f),
-                    start = center,
-                    end = p1,
-                    strokeWidth = 2.5f
-                )
-                // Sierra-01 -> Canyon-02 (Relay link)
-                drawLine(
-                    color = TacticalAmber.copy(alpha = 0.8f),
-                    start = p1,
-                    end = p2,
-                    strokeWidth = 2f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
-                )
-                // Me -> Delta Base (Extended weak direct link)
-                drawLine(
-                    color = TacticalAmber.copy(alpha = 0.4f),
-                    start = center,
-                    end = p3,
-                    strokeWidth = 1.5f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(15f, 15f), 0f)
-                )
+                // Draw dynamic peer locations mapping hops
+                drawIntoCanvas { canvas ->
+                    val paint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.WHITE
+                        textSize = 24f
+                        typeface = android.graphics.Typeface.MONOSPACE
+                        isAntiAlias = true
+                    }
 
-                // Draw Node dots
-                drawCircle(color = radarColor, radius = 8f, center = p1)
-                drawCircle(color = TacticalAmber, radius = 8f, center = p2)
-                drawCircle(color = TacticalAmber.copy(alpha = 0.6f), radius = 8f, center = p3)
+                    peers.forEach { peer ->
+                        // Determine angle deterministically based on peerId hash code
+                        val angleDeg = (peer.peerId.hashCode() % 360).let { if (it < 0) it + 360 else it }.toDouble()
+                        val angleRad = Math.toRadians(angleDeg)
+
+                        // Base distance on hop count
+                        val baseDist = when (peer.hopCount) {
+                            1 -> 80f
+                            2 -> 150f
+                            else -> 220f
+                        }
+                        // Adjust slightly based on signal strength (RSSI from -100 to -30)
+                        val rssiOffset = ((peer.signalStrength + 100).coerceIn(0, 70) / 70f) * -30f + 15f
+                        val dist = (baseDist + rssiOffset).coerceIn(40f, 240f)
+
+                        val nodePos = Offset(
+                            center.x + (dist * Math.cos(angleRad)).toFloat(),
+                            center.y + (dist * Math.sin(angleRad)).toFloat()
+                        )
+
+                        // Connection line color & path effect
+                        val lineColor = if (peer.status == "ACTIVE") {
+                            if (peer.hopCount == 1) radarColor.copy(alpha = 0.8f) else TacticalAmber.copy(alpha = 0.6f)
+                        } else if (peer.status == "ECO") {
+                            TacticalAmber.copy(alpha = 0.4f)
+                        } else {
+                            TacticalTextMuted.copy(alpha = 0.2f)
+                        }
+
+                        if (peer.hopCount == 1) {
+                            drawLine(
+                                color = lineColor,
+                                start = center,
+                                end = nodePos,
+                                strokeWidth = 2f
+                            )
+                        } else {
+                            drawLine(
+                                color = lineColor,
+                                start = center,
+                                end = nodePos,
+                                strokeWidth = 1.5f,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                            )
+                        }
+
+                        // Peer node circle color
+                        val dotColor = if (peer.status == "ACTIVE") {
+                            if (peer.hopCount == 1) radarColor else TacticalAmber
+                        } else if (peer.status == "ECO") {
+                            TacticalAmber
+                        } else {
+                            TacticalTextMuted
+                        }
+
+                        drawCircle(
+                            color = dotColor,
+                            radius = 8f,
+                            center = nodePos
+                        )
+
+                        // Draw peer call sign text next to node
+                        canvas.nativeCanvas.drawText(
+                            peer.callSign,
+                            nodePos.x + 12f,
+                            nodePos.y + 6f,
+                            paint
+                        )
+                    }
+                }
             }
 
             // Radar overlays
+            val statusText = if (!isBluetoothEnabled) {
+                "BLUETOOTH: DISABLED"
+            } else if (!isPhysicalMeshRunning) {
+                "BLUETOOTH: READY (STANDBY)"
+            } else {
+                "BLUETOOTH: ACTIVE"
+            }
             Text(
-                text = "BLUETOOTH: ACTIVE",
+                text = statusText,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 9.sp,
-                color = if (lowPowerActive) TacticalAmber else TacticalGreen,
+                color = if (!isBluetoothEnabled) Color.Red else (if (lowPowerActive) TacticalAmber else TacticalGreen),
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(10.dp)
@@ -1135,7 +1206,7 @@ fun MeshMapScreen(viewModel: MeshViewModel) {
             )
 
             Text(
-                text = "CENTER: ME",
+                text = "CENTER: $myId",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 9.sp,
                 color = TacticalBlue,
@@ -1233,7 +1304,7 @@ fun MeshMapScreen(viewModel: MeshViewModel) {
                     )
                 }
             } else {
-                items(peers) { peer ->
+                items(peers, key = { it.peerId }) { peer ->
                     PeerCard(peer = peer, lowPowerActive = lowPowerActive)
                 }
             }
@@ -1364,6 +1435,16 @@ fun ContactsScreen(viewModel: MeshViewModel) {
     val localProfile by viewModel.localProfile.collectAsState()
     val lowPowerActive by viewModel.lowPowerMode.collectAsState()
 
+    val pendingRequests = remember(contacts) {
+        contacts.filter { it.status == "REQUEST_RECEIVED" || it.status == "REQUEST_SENT" }
+    }
+    val activeContacts = remember(contacts) {
+        contacts.filter { it.status == "ACCEPTED" }
+    }
+    val nonContactPeers = remember(peers, contacts) {
+        peers.filter { peer -> contacts.none { it.contactId == peer.peerId } }
+    }
+
     var showAddContactDialog by remember { mutableStateOf(false) }
     var newContactPeerId by remember { mutableStateOf("") }
     var newContactName by remember { mutableStateOf("") }
@@ -1483,8 +1564,6 @@ fun ContactsScreen(viewModel: MeshViewModel) {
                 }
             }
 
-            // Section 1: Pending Requests
-            val pendingRequests = contacts.filter { it.status == "REQUEST_RECEIVED" || it.status == "REQUEST_SENT" }
             if (pendingRequests.isNotEmpty()) {
                 item {
                     Text(
@@ -1497,7 +1576,7 @@ fun ContactsScreen(viewModel: MeshViewModel) {
                     )
                 }
 
-                items(pendingRequests) { request ->
+                items(pendingRequests, key = { it.contactId }) { request ->
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
@@ -1559,7 +1638,6 @@ fun ContactsScreen(viewModel: MeshViewModel) {
             }
 
             // Section 2: Active Contact List
-            val activeContacts = contacts.filter { it.status == "ACCEPTED" }
             item {
                 Text(
                     text = "MY CONTACTS (${activeContacts.size})",
@@ -1583,7 +1661,7 @@ fun ContactsScreen(viewModel: MeshViewModel) {
                     )
                 }
             } else {
-                items(activeContacts) { contact ->
+                items(activeContacts, key = { it.contactId }) { contact ->
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
@@ -1655,7 +1733,6 @@ fun ContactsScreen(viewModel: MeshViewModel) {
                     )
                 }
             } else {
-                val nonContactPeers = peers.filter { peer -> contacts.none { it.contactId == peer.peerId } }
                 if (nonContactPeers.isEmpty()) {
                     item {
                         Text(
@@ -1668,7 +1745,7 @@ fun ContactsScreen(viewModel: MeshViewModel) {
                         )
                     }
                 } else {
-                    items(nonContactPeers) { peer ->
+                    items(nonContactPeers, key = { it.peerId }) { peer ->
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(8.dp),

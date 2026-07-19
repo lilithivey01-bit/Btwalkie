@@ -33,9 +33,15 @@ class MeshRepository(
         _callSign.value = newSign
     }
 
+    fun updateMyId(newId: String) {
+        _myId.value = newId
+    }
+
     suspend fun saveLocalProfile(username: String, avatar: String, isPrivate: Boolean) {
         _callSign.value = username
-        val profile = LocalProfile(username = username, avatarEmoji = avatar, isPrivate = isPrivate)
+        val existing = contactDao.getLocalProfile()
+        val dId = existing?.deviceId ?: generateRandomDeviceId()
+        val profile = LocalProfile(username = username, avatarEmoji = avatar, isPrivate = isPrivate, deviceId = dId)
         contactDao.insertLocalProfile(profile)
     }
 
@@ -67,7 +73,6 @@ class MeshRepository(
             senderName = _callSign.value,
             senderId = _myId.value,
             payloadEncrypted = encrypted,
-            payloadDecrypted = text,
             isVoice = false,
             encryptionKeyName = _groupKey.value
         )
@@ -81,7 +86,6 @@ class MeshRepository(
             senderName = _callSign.value,
             senderId = _myId.value,
             payloadEncrypted = encrypted,
-            payloadDecrypted = transcript,
             isVoice = true,
             audioPath = audioPath,
             durationSec = durationSec,
@@ -96,7 +100,6 @@ class MeshRepository(
             senderName = senderName,
             senderId = senderId,
             payloadEncrypted = encrypted,
-            payloadDecrypted = text,
             isVoice = isVoice,
             audioPath = audioPath,
             durationSec = durationSec,

@@ -39,6 +39,8 @@ class BluetoothMeshEngine(
     private var bluetoothAdapter: BluetoothAdapter? = null
     private var bleScanner: BluetoothLeScanner? = null
     private var bleAdvertiser: BluetoothLeAdvertiser? = null
+    private var gattServer: android.bluetooth.BluetoothGattServer? = null
+    private var bluetoothManager: BluetoothManager? = null
 
     // Engine States
     private val _isBluetoothSupported = MutableStateFlow(false)
@@ -67,8 +69,8 @@ class BluetoothMeshEngine(
     private var realBleJob: Job? = null
 
     init {
-        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        bluetoothAdapter = manager?.adapter
+        bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        bluetoothAdapter = bluetoothManager?.adapter
         _isBluetoothSupported.value = bluetoothAdapter != null
         _isBluetoothEnabled.value = bluetoothAdapter?.isEnabled ?: false
         
@@ -124,8 +126,23 @@ class BluetoothMeshEngine(
                 .setScanMode(scanMode)
                 .build()
 
+            val scanFilter = android.bluetooth.le.ScanFilter.Builder()
+                .setServiceUuid(ParcelUuid(MESH_SERVICE_UUID))
+                .build()
+
+            // Initialize GATT Server
+            gattServer = bluetoothManager?.openGattServer(context, gattServerCallback)
+            val service = android.bluetooth.BluetoothGattService(MESH_SERVICE_UUID, android.bluetooth.BluetoothGattService.SERVICE_TYPE_PRIMARY)
+            val characteristic = android.bluetooth.BluetoothGattCharacteristic(
+                UUID.randomUUID(),
+                android.bluetooth.BluetoothGattCharacteristic.PROPERTY_READ or android.bluetooth.BluetoothGattCharacteristic.PROPERTY_WRITE,
+                android.bluetooth.BluetoothGattCharacteristic.PERMISSION_READ or android.bluetooth.BluetoothGattCharacteristic.PERMISSION_WRITE
+            )
+            service.addCharacteristic(characteristic)
+            gattServer?.addService(service)
+
             // In real code, we start BLE Scanning
-            bleScanner?.startScan(null, scanSettings, scanCallback)
+            bleScanner?.startScan(listOf(scanFilter), scanSettings, scanCallback)
 
             // Define advertise settings based on power mode
             val advMode = if (_lowPowerMode.value) {
@@ -164,6 +181,8 @@ class BluetoothMeshEngine(
         try {
             bleScanner?.stopScan(scanCallback)
             bleAdvertiser?.stopAdvertising(advertiseCallback)
+            gattServer?.close()
+            gattServer = null
         } catch (e: SecurityException) {
             Log.e(TAG, "Missing Bluetooth permissions to stop BLE: ${e.message}")
         } catch (e: Exception) {
@@ -214,6 +233,32 @@ class BluetoothMeshEngine(
         override fun onStartFailure(errorCode: Int) {
             super.onStartFailure(errorCode)
             Log.e(TAG, "BLE advertising failed with code $errorCode")
+        }
+    }
+
+    private val gattServerCallback = object : android.bluetooth.BluetoothGattServerCallback() {
+        override fun onConnectionStateChange(device: android.bluetooth.BluetoothDevice?, status: Int, newState: Int) {
+            super.onConnectionStateChange(device, status, newState)
+            Log.d(TAG, "GATT Server connection state changed: $newState")
+        }
+
+        override fun onCharacteristicWriteRequest(
+            device: android.bluetooth.BluetoothDevice?,
+            requestId: Int,
+            characteristic: android.bluetooth.BluetoothGattCharacteristic?,
+            preparedWrite: Boolean,
+            responseNeeded: Boolean,
+            offset: Int,
+            value: ByteArray?
+        ) {
+            super.onCharacteristicWriteRequest(device, requestId, characteristic, preparedWrite, responseNeeded, offset, value)
+            if (responseNeeded) {
+                try {
+                    gattServer?.sendResponse(device, requestId, android.bluetooth.BluetoothGatt.GATT_SUCCESS, offset, value)
+                } catch (e: SecurityException) {
+                    Log.e(TAG, "Missing BLUETOOTH_CONNECT permission to send GATT response")
+                }
+            }
         }
     }
 

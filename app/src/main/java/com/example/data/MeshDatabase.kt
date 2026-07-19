@@ -1,7 +1,15 @@
 package com.example.data
 
+import android.content.Context
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
+
+fun generateRandomDeviceId(): String {
+    val num = (100..999).random()
+    val let1 = ('A'..'Z').random()
+    val let2 = ('A'..'Z').random()
+    return "ME-$num$let1$let2"
+}
 
 @Entity(tableName = "chat_messages")
 data class ChatMessage(
@@ -9,7 +17,6 @@ data class ChatMessage(
     val senderName: String,
     val senderId: String,
     val payloadEncrypted: String,
-    val payloadDecrypted: String,
     val timestamp: Long = System.currentTimeMillis(),
     val isVoice: Boolean = false,
     val audioPath: String? = null,
@@ -34,7 +41,8 @@ data class LocalProfile(
     @PrimaryKey val id: Int = 1,
     val username: String = "ECHO-LEADER",
     val avatarEmoji: String = "🛡️",
-    val isPrivate: Boolean = false
+    val isPrivate: Boolean = false,
+    val deviceId: String = generateRandomDeviceId()
 )
 
 @Entity(tableName = "mesh_contacts")
@@ -101,10 +109,29 @@ interface ContactDao {
     suspend fun clearAllContacts()
 }
 
-@Database(entities = [ChatMessage::class, MeshPeer::class, MeshContact::class, LocalProfile::class], version = 2, exportSchema = false)
+@Database(entities = [ChatMessage::class, MeshPeer::class, MeshContact::class, LocalProfile::class], version = 3, exportSchema = false)
 abstract class MeshDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun peerDao(): PeerDao
     abstract fun contactDao(): ContactDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: MeshDatabase? = null
+
+        fun getDatabase(context: Context): MeshDatabase {
+            return INSTANCE ?: synchronized(this) {
+                val instance = Room.databaseBuilder(
+                    context.applicationContext,
+                    MeshDatabase::class.java,
+                    "meshtalk_database"
+                )
+                .fallbackToDestructiveMigration()
+                .build()
+                INSTANCE = instance
+                instance
+            }
+        }
+    }
 }
 

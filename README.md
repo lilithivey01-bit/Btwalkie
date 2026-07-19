@@ -7,7 +7,8 @@ Look, if you’re reading this, you’re either lost in a forest, hiding from so
 ## 🛠️ "Features" That Are Actually Useful (Surprisingly)
 
 ### 1. 🔐 End-to-End Encryption (Because Nosey Neighbors Are the Worst)
-- **AES-128-CBC**: All your messages are scrambled on-device using a master password. If some random creep tries to sniff your BLE advertising packets, all they'll see is a bunch of useless base64 garbage.
+- **AES-128-CBC with Random IV**: All messages are scrambled on-device using AES-CBC encryption with a random 16-byte IV generated per-message and prepended to the ciphertext.
+- **Zero-Plaintext-At-Rest**: We don't store plaintext decrypted payloads anywhere on-disk. Plaintext is only computed in-memory dynamically during view rendering and instantly discarded, meaning an attacker extracting the SQLite database file gets absolutely nothing.
 - **Instant Ciphertext Scrambling**: Change your group passkey in settings, and boom—all past messages instantly turn back into unreadable junk until you type the correct password again. It's like having digital blinds you can pull down on your gossiping roommates.
 
 ### 2. 🔋 Low-Power mode (For when you're down to 3% and crying)
