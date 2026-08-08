@@ -1571,68 +1571,47 @@ fun ContactsScreen(viewModel: MeshViewModel) {
             contentPadding = PaddingValues(top = 10.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Simulated Active Request triggers
+            // Manual Contact Entry
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = TacticalCardBg),
                     border = BorderStroke(1.dp, TacticalBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "QUICK ACTIONS",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            color = Color.White
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "MANUAL CONTACT ENTRY",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Add peer ID directly to contact roster",
+                                fontSize = 10.sp,
+                                color = TacticalTextMuted
+                            )
+                        }
+                        Button(
+                            onClick = { showAddContactDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = TacticalHeaderBg),
+                            border = BorderStroke(1.dp, if (lowPowerActive) TacticalAmber else TacticalGreen),
+                            shape = RoundedCornerShape(6.dp)
                         ) {
-                            Button(
-                                onClick = {
-                                    // Trigger a simulated incoming request
-                                    val randomId = "PEER-" + (1000..9999).random()
-                                    val names = listOf("Alice", "Bob", "Charlie", "Diana", "Ethan")
-                                    val avatars = listOf("🐺", "🏕️", "🌲", "🦅", "❄️")
-                                    viewModel.addContact(
-                                        peerId = randomId,
-                                        username = names.random(),
-                                        avatar = avatars.random(),
-                                        status = "REQUEST_RECEIVED"
-                                    )
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = TacticalHeaderBg),
-                                border = BorderStroke(1.dp, TacticalBlue),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "SIMULATE INCOMING REQUEST",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-
-                            Button(
-                                onClick = { showAddContactDialog = true },
-                                modifier = Modifier.weight(0.8f),
-                                colors = ButtonDefaults.buttonColors(containerColor = TacticalHeaderBg),
-                                border = BorderStroke(1.dp, if (lowPowerActive) TacticalAmber else TacticalGreen),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "ADD MANUAL CONTACT",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
+                            Text(
+                                text = "ADD CONTACT",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
                         }
                     }
                 }
