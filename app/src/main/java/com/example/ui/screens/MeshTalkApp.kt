@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -156,7 +157,136 @@ fun MeshTalkApp(viewModel: MeshViewModel) {
                     context.startService(serviceIntent)
                 }
             }
-            MainTacticalInterface(viewModel)
+            
+            val localProfile by viewModel.localProfile.collectAsState()
+            if (localProfile.username == "UNKNOWN") {
+                OnboardingScreen(viewModel)
+            } else {
+                MainTacticalInterface(viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+fun OnboardingScreen(viewModel: MeshViewModel) {
+    var username by remember { mutableStateOf("") }
+    var selectedEmoji by remember { mutableStateOf("👤") }
+    
+    val emojiOptions = listOf("👤", "😎", "🦊", "🦅", "🐺", "👽", "🤖", "👻", "👾", "🐻")
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = TacticalCardBg
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Settings,
+                contentDescription = "Setup",
+                tint = TacticalGreen,
+                modifier = Modifier.size(64.dp)
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            
+            Text(
+                text = "INITIALIZE PROFILE",
+                color = TacticalGreen,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 24.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(32.dp))
+
+            Text(
+                text = "CALL SIGN",
+                color = TacticalTextMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.Start)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            TextField(
+                value = username,
+                onValueChange = { username = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Enter Call Sign (e.g., ECHO-1)") },
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = TacticalDark,
+                    unfocusedContainerColor = TacticalDark,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedIndicatorColor = TacticalGreen,
+                    unfocusedIndicatorColor = TacticalBorder
+                ),
+                singleLine = true
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+            
+            Text(
+                text = "AVATAR DESIGNATOR",
+                color = TacticalTextMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.Start)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(emojiOptions) { emoji ->
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(if (selectedEmoji == emoji) TacticalGreen.copy(alpha = 0.3f) else TacticalDark)
+                            .border(
+                                2.dp,
+                                if (selectedEmoji == emoji) TacticalGreen else Color.Transparent,
+                                CircleShape
+                            )
+                            .clickable { selectedEmoji = emoji },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = emoji, fontSize = 24.sp)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(48.dp))
+
+            Button(
+                onClick = { 
+                    if (username.isNotBlank()) {
+                        viewModel.updateLocalProfile(username, selectedEmoji, false)
+                    }
+                },
+                enabled = username.isNotBlank(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TacticalGreen,
+                    disabledContainerColor = TacticalBorder
+                )
+            ) {
+                Text(
+                    text = "INITIALIZE",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.Black,
+                    fontSize = 16.sp
+                )
+            }
         }
     }
 }
@@ -166,8 +296,8 @@ fun MeshTalkApp(viewModel: MeshViewModel) {
 fun MainTacticalInterface(viewModel: MeshViewModel) {
     var selectedTab by remember { mutableStateOf(0) }
     val lowPowerActive by viewModel.lowPowerMode.collectAsState()
-    val isSimulated by viewModel.isSimulationActive.collectAsState()
     val callSign by viewModel.callSign.collectAsState()
+    val isPhysicalMeshRunning by viewModel.isPhysicalMeshRunning.collectAsState()
     
     val pulseTransition = rememberInfiniteTransition(label = "pulse")
     val batteryPulse by pulseTransition.animateFloat(
@@ -224,14 +354,14 @@ fun MainTacticalInterface(viewModel: MeshViewModel) {
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(if (isSimulated) TacticalAmber else TacticalGreen)
+                                    .background(if (isPhysicalMeshRunning) TacticalGreen else TacticalTextMuted)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isSimulated) "SIMULATED ACTIVE" else "PHYSICAL ACTIVE",
+                                text = if (isPhysicalMeshRunning) "PHYSICAL ACTIVE" else "OFFLINE",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                color = (if (isSimulated) TacticalAmber else TacticalGreen).copy(alpha = 0.8f),
+                                color = (if (isPhysicalMeshRunning) TacticalGreen else TacticalTextMuted).copy(alpha = 0.8f),
                                 fontSize = 9.sp
                             )
                         }
@@ -1216,62 +1346,6 @@ fun MeshMapScreen(viewModel: MeshViewModel) {
             )
         }
 
-        if (viewModel.isRunningInEmulator) {
-            // Action panel to trigger simulated traffic
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = Color(0xFF1C1B1F),
-                border = BorderStroke(1.dp, TacticalBorder)
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = "SIMULATION CONTROLS",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        color = Color.White
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { viewModel.pingSimulatedPeer() },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = TacticalCardBg),
-                            border = BorderStroke(1.dp, if (lowPowerActive) TacticalAmber else TacticalGreen),
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = "SIMULATE TEXT",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                color = Color.White
-                            )
-                        }
-
-                        Button(
-                            onClick = { viewModel.pingSimulatedVoice() },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = TacticalCardBg),
-                            border = BorderStroke(1.dp, TacticalBlue),
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = "SIMULATE VOICE",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Active peer List
         LazyColumn(
             modifier = Modifier
@@ -1912,15 +1986,12 @@ fun TacticalSetupScreen(viewModel: MeshViewModel) {
     val groupKey by viewModel.groupKey.collectAsState()
     val callSign by viewModel.callSign.collectAsState()
     val myId by viewModel.myId.collectAsState()
-    val isSimulated by viewModel.isSimulationActive.collectAsState()
     val isPhysicalMeshRunning by viewModel.isPhysicalMeshRunning.collectAsState()
     val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
     val isBluetoothSupported by viewModel.isBluetoothSupported.collectAsState()
     val batteryProjection by viewModel.batteryProjectionHours.collectAsState()
-    val meshRadioFrequency by viewModel.meshRadioFrequency.collectAsState()
     val localProfile by viewModel.localProfile.collectAsState()
 
-    var keyInput by remember { mutableStateOf(groupKey) }
     var signInput by remember(localProfile.username) { mutableStateOf(localProfile.username) }
     var selectedAvatar by remember(localProfile.avatarEmoji) { mutableStateOf(localProfile.avatarEmoji) }
     var isPrivateProfile by remember(localProfile.isPrivate) { mutableStateOf(localProfile.isPrivate) }
@@ -2045,7 +2116,7 @@ fun TacticalSetupScreen(viewModel: MeshViewModel) {
             }
         }
 
-        // END-TO-END ENCRYPTION (E2EE) SETUP
+        // CHANNEL TUNING WHEEL
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = TacticalCardBg),
@@ -2055,57 +2126,37 @@ fun TacticalSetupScreen(viewModel: MeshViewModel) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Default.VpnKey,
-                            contentDescription = "Key",
+                            imageVector = Icons.Default.SettingsInputAntenna,
+                            contentDescription = "Antenna",
                             tint = TacticalBlue,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "SECURE MESH PASSKEY (E2EE)",
+                                text = "FREQUENCY TUNER",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                                 fontSize = 14.sp
                             )
                             Text(
-                                text = "AES symmetric encryption key shared by your crew.",
+                                text = "Scroll to tune. Encryption matches frequency.",
                                 fontSize = 11.sp,
                                 color = TacticalTextMuted
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                    TextField(
-                        value = keyInput,
-                        onValueChange = {
-                            keyInput = it
-                            viewModel.updateGroupKey(it)
-                        },
-                        placeholder = { Text("E.g. SIERRA-DELTA-9") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, TacticalBorder, RoundedCornerShape(8.dp)),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = TacticalDark,
-                            unfocusedContainerColor = TacticalDark,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        singleLine = true
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Any broadcasts on different keys will remain scrambled. Changing this key will instantly decrypt incoming feeds matching this password.",
-                        fontSize = 10.sp,
-                        color = TacticalTextMuted
+                    val frequency by viewModel.tuningFrequency.collectAsState()
+                    TuningWheel(
+                        currentFrequency = frequency,
+                        onFrequencyChange = { newFreq ->
+                            val formatString = String.format(java.util.Locale.US, "%.2f", newFreq)
+                            viewModel.updateGroupKey(formatString)
+                        }
                     )
                 }
             }
@@ -2318,47 +2369,12 @@ fun TacticalSetupScreen(viewModel: MeshViewModel) {
                         )
                     }
 
-                    if (viewModel.isRunningInEmulator) {
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = "SIMULATE FEEDS",
-                                    fontSize = 12.sp,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = if (isSimulated) "SIMULATOR ACTIVE" else "OFFLINE",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    color = if (isSimulated) TacticalAmber else TacticalTextMuted
-                                )
-                            }
-
-                            Switch(
-                                checked = isSimulated,
-                                onCheckedChange = { viewModel.toggleSimulation(it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.Black,
-                                    checkedTrackColor = TacticalAmber,
-                                    uncheckedThumbColor = TacticalTextMuted,
-                                    uncheckedTrackColor = TacticalBorder
-                                )
-                            )
-                        }
-                    }
-
                     Spacer(modifier = Modifier.height(14.dp))
                     HorizontalDivider(color = TacticalBorder)
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "FREQUENCY: $meshRadioFrequency",
+                        text = "FREQUENCY: ${viewModel.tuningFrequency.collectAsState().value}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = TacticalTextMuted

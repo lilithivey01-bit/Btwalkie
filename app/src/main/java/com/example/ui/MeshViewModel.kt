@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -107,7 +108,12 @@ class MeshViewModel(
     }
 
     // Config streams
+    val tuningFrequency: StateFlow<Float> = repository.groupKey.map { key ->
+        key.toFloatOrNull() ?: 144.00f
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 144.00f)
+
     val groupKey: StateFlow<String> = repository.groupKey
+
     val callSign: StateFlow<String> = repository.callSign
     val myId: StateFlow<String> = repository.myId
 
@@ -125,7 +131,6 @@ class MeshViewModel(
     private var recordingTimerJob: Job? = null
 
     // Pass-through engine streams
-    val isSimulationActive = bleEngine.isSimulationActive
     val lowPowerMode = bleEngine.lowPowerMode
     val isPhysicalMeshRunning = bleEngine.isPhysicalMeshRunning
     val isBluetoothSupported = bleEngine.isBluetoothSupported
@@ -212,10 +217,6 @@ class MeshViewModel(
         bleEngine.toggleLowPowerMode(active)
     }
 
-    fun toggleSimulation(active: Boolean) {
-        bleEngine.toggleSimulation(active)
-    }
-
     fun togglePhysicalMesh(active: Boolean) {
         if (active) {
             bleEngine.startRealBleMesh()
@@ -236,14 +237,6 @@ class MeshViewModel(
         viewModelScope.launch {
             repository.clearHistory()
         }
-    }
-
-    fun pingSimulatedPeer() {
-        bleEngine.triggerSimulatedPing()
-    }
-
-    fun pingSimulatedVoice() {
-        bleEngine.triggerSimulatedVoicePing()
     }
 
     override fun onCleared() {

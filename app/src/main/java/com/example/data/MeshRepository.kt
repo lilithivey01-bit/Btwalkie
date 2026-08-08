@@ -23,15 +23,19 @@ class MeshRepository(
     val myId: StateFlow<String> = _myId.asStateFlow()
 
     init {
-        // Load initial profile data
+        // Load and sync profile data
+        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
         kotlinx.coroutines.GlobalScope.launch {
-            val profile = contactDao.getLocalProfile()
-            if (profile != null) {
-                _callSign.value = profile.username
-                _myId.value = profile.deviceId
-            } else {
-                val dId = generateRandomDeviceId()
-                _myId.value = dId
+            contactDao.getLocalProfileFlow().collect { profile ->
+                if (profile != null) {
+                    _callSign.value = profile.username
+                    _myId.value = profile.deviceId
+                } else {
+                    val dId = generateRandomDeviceId()
+                    _myId.value = dId
+                    val newProfile = LocalProfile(username = "UNKNOWN", deviceId = dId)
+                    contactDao.insertLocalProfile(newProfile)
+                }
             }
         }
     }
@@ -111,20 +115,6 @@ class MeshRepository(
         )
         chatDao.insertMessage(msg)
         return msg
-    }
-
-    suspend fun receiveSimulatedMessage(senderName: String, senderId: String, text: String, isVoice: Boolean = false, audioPath: String? = null, durationSec: Int = 0) {
-        val encrypted = MeshCrypto.encrypt(text, _groupKey.value)
-        val msg = ChatMessage(
-            senderName = senderName,
-            senderId = senderId,
-            payloadEncrypted = encrypted,
-            isVoice = isVoice,
-            audioPath = audioPath,
-            durationSec = durationSec,
-            encryptionKeyName = _groupKey.value
-        )
-        chatDao.insertMessage(msg)
     }
 
     suspend fun insertMessage(msg: ChatMessage) {

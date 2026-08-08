@@ -39,6 +39,7 @@ class MeshService : Service() {
     private val notifiedContactIds = mutableSetOf<String>()
 
     companion object {
+        const val ACTION_STOP_SERVICE = "com.example.action.STOP_SERVICE"
         private const val PERMANENT_CHANNEL_ID = "meshtalk_permanent_channel"
         private const val EVENT_CHANNEL_ID = "meshtalk_event_channel"
         private const val PERMANENT_NOTIFICATION_ID = 1001
@@ -62,6 +63,11 @@ class MeshService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP_SERVICE) {
+            stopForeground(true)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         // Run persistent
         return START_STICKY
     }
@@ -114,12 +120,18 @@ class MeshService : Service() {
         }
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, pendingIntentFlags)
 
+        val stopIntent = Intent(this, MeshService::class.java).apply {
+            action = ACTION_STOP_SERVICE
+        }
+        val stopPendingIntent = PendingIntent.getService(this, 1, stopIntent, pendingIntentFlags)
+
         return NotificationCompat.Builder(this, PERMANENT_CHANNEL_ID)
             .setContentTitle("Walkie-Talkie Active")
             .setContentText("Keeping mesh network active in the background.")
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setOngoing(true)
             .setContentIntent(pendingIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPendingIntent)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
     }
