@@ -64,6 +64,8 @@ class BluetoothMeshEngine(
     private val _meshRadioFrequency = MutableStateFlow("2.4 GHz (BLE Channels)")
     val meshRadioFrequency = _meshRadioFrequency.asStateFlow()
 
+    private val relayedMessageIds = mutableSetOf<String>()
+
     private var realBleJob: Job? = null
 
     init {
@@ -121,13 +123,16 @@ class BluetoothMeshEngine(
             val service = android.bluetooth.BluetoothGattService(MESH_SERVICE_UUID, android.bluetooth.BluetoothGattService.SERVICE_TYPE_PRIMARY)
             val characteristic = android.bluetooth.BluetoothGattCharacteristic(
                 MESH_CHARACTERISTIC_UUID,
-                android.bluetooth.BluetoothGattCharacteristic.PROPERTY_READ or android.bluetooth.BluetoothGattCharacteristic.PROPERTY_WRITE,
-                android.bluetooth.BluetoothGattCharacteristic.PERMISSION_READ or android.bluetooth.BluetoothGattCharacteristic.PERMISSION_WRITE
+                android.bluetooth.BluetoothGattCharacteristic.PROPERTY_READ or
+                        android.bluetooth.BluetoothGattCharacteristic.PROPERTY_WRITE or
+                        android.bluetooth.BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
+                android.bluetooth.BluetoothGattCharacteristic.PERMISSION_READ or
+                        android.bluetooth.BluetoothGattCharacteristic.PERMISSION_WRITE
             )
             service.addCharacteristic(characteristic)
             gattServer?.addService(service)
 
-            // In real code, we start BLE Scanning
+            // Start BLE Scanning
             bleScanner?.startScan(listOf(scanFilter), scanSettings, scanCallback)
 
             // Define advertise settings based on power mode
@@ -145,14 +150,21 @@ class BluetoothMeshEngine(
                 .build()
 
             val myIdBytes = repository.myId.value.toByteArray(Charsets.UTF_8).take(8).toByteArray()
+            val freqString = repository.groupKey.value
+            val combinedPayload = "${repository.myId.value}|$freqString".toByteArray(Charsets.UTF_8).take(25).toByteArray()
 
             val advertiseData = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
-                .addServiceData(ParcelUuid(MESH_SERVICE_UUID), myIdBytes)
+                .addServiceUuid(ParcelUuid(MESH_SERVICE_UUID))
+                .build()
+                
+            val scanResponseData = AdvertiseData.Builder()
+                .setIncludeDeviceName(false)
+                .addManufacturerData(0xFFFF, combinedPayload)
                 .build()
 
             // Start Advertising
-            bleAdvertiser?.startAdvertising(advertiseSettings, advertiseData, advertiseCallback)
+            bleAdvertiser?.startAdvertising(advertiseSettings, advertiseData, scanResponseData, advertiseCallback)
             _isPhysicalMeshRunning.value = true
             Log.i(TAG, "Physical BLE Mesh advertising and scanning started successfully.")
             return true
@@ -194,22 +206,40 @@ class BluetoothMeshEngine(
                 val rssi = it.rssi
                 val mac = device.address
 
-                val serviceData = it.scanRecord?.getServiceData(ParcelUuid(MESH_SERVICE_UUID))
-                val deviceIdStr = if (serviceData != null) String(serviceData, Charsets.UTF_8) else mac
-                val name = "Peer-$deviceIdStr"
+                val mfgData = it.scanRecord?.getManufacturerSpecificData(0xFFFF)
+                
+                var parsedId = mac
+                var parsedFreq = ""
+                
+                if (mfgData != null && mfgData.isNotEmpty()) {
+                    val str = String(mfgData, Charsets.UTF_8).trim()
+                    val parts = str.split("|")
+                    if (parts.isNotEmpty()) parsedId = parts[0]
+                    if (parts.size > 1) parsedFreq = parts[1]
+                } else {
+                    // Fallback to legacy service data if we receive it
+                    val serviceData = it.scanRecord?.getServiceData(ParcelUuid(MESH_SERVICE_UUID))
+                    if (serviceData != null && serviceData.isNotEmpty()) {
+                        parsedId = String(serviceData, Charsets.UTF_8).trim()
+                    }
+                }
+                
+                val name = if (parsedId != mac) "Peer-$parsedId" else (device.name ?: "Peer-$mac")
 
                 discoveredDevices[mac] = device
+                discoveredDevices[parsedId] = device
 
                 // Update peer list reactively based on BLE Advertisement
                 externalScope.launch(Dispatchers.IO) {
                     val peer = MeshPeer(
-                        peerId = deviceIdStr,
+                        peerId = parsedId,
                         callSign = name,
                         signalStrength = rssi,
                         hopCount = 1, // Direct discovery
                         lastSeen = System.currentTimeMillis(),
                         isDirect = true,
-                        status = "ACTIVE"
+                        status = "ACTIVE",
+                        currentFrequency = parsedFreq
                     )
                     repository.savePeer(peer)
                 }
@@ -228,6 +258,9 @@ class BluetoothMeshEngine(
             Log.e(TAG, "BLE advertising failed with code $errorCode")
         }
     }
+
+    // Store chunks: msgId -> map(chunkIndex -> data)
+    private val incomingMessageChunks = mutableMapOf<String, MutableMap<Int, ByteArray>>()
 
     private val gattServerCallback = object : android.bluetooth.BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: android.bluetooth.BluetoothDevice?, status: Int, newState: Int) {
@@ -256,16 +289,36 @@ class BluetoothMeshEngine(
                 externalScope.launch(Dispatchers.IO) {
                     try {
                         val payloadStr = String(value, Charsets.UTF_8)
-                        val parts = payloadStr.split("|")
-                        if (parts.size == 5) {
-                            val msg = ChatMessage(
-                                senderName = parts[1],
-                                senderId = parts[1],
-                                payloadEncrypted = parts[3],
-                                timestamp = parts[4].toLong(),
-                                encryptionKeyName = parts[2]
-                            )
-                            repository.insertMessage(msg)
+                        if (payloadStr.startsWith("C|")) {
+                            // C|msgId|chunkIndex|totalChunks|data
+                            val firstPipe = payloadStr.indexOf('|')
+                            val secondPipe = payloadStr.indexOf('|', firstPipe + 1)
+                            val thirdPipe = payloadStr.indexOf('|', secondPipe + 1)
+                            val fourthPipe = payloadStr.indexOf('|', thirdPipe + 1)
+                            
+                            if (firstPipe != -1 && secondPipe != -1 && thirdPipe != -1 && fourthPipe != -1) {
+                                val msgId = payloadStr.substring(firstPipe + 1, secondPipe)
+                                val chunkIdx = payloadStr.substring(secondPipe + 1, thirdPipe).toInt()
+                                val totalChunks = payloadStr.substring(thirdPipe + 1, fourthPipe).toInt()
+                                
+                                val headerLength = fourthPipe + 1
+                                val chunkData = value.copyOfRange(headerLength, value.size)
+                                
+                                val msgChunks = incomingMessageChunks.getOrPut(msgId) { mutableMapOf() }
+                                msgChunks[chunkIdx] = chunkData
+                                
+                                if (msgChunks.size == totalChunks) {
+                                    val fullData = java.io.ByteArrayOutputStream()
+                                    for (i in 0 until totalChunks) {
+                                        fullData.write(msgChunks[i] ?: ByteArray(0))
+                                    }
+                                    incomingMessageChunks.remove(msgId)
+                                    processReassembledPayload(String(fullData.toByteArray(), Charsets.UTF_8))
+                                }
+                            }
+                        } else {
+                            // Legacy single-write payload
+                            processReassembledPayload(payloadStr)
                         }
                     } catch (e: Exception) {
                         Log.e(TAG, "Error parsing incoming message: ${e.message}")
@@ -275,22 +328,147 @@ class BluetoothMeshEngine(
         }
     }
 
-    // --- MESH SIMULATOR ENGINE ---
+    private suspend fun processReassembledPayload(payloadStr: String) {
+        val parts = payloadStr.split("|")
+        
+        var parsedMsgId = "UNKNOWN"
+        var parsedSenderId = "UNKNOWN"
+
+        if (parts[0] == "V" && parts.size >= 8) {
+            parsedMsgId = parts[1]
+            parsedSenderId = parts[2]
+        } else if (parts[0] == "T" && parts.size >= 7) {
+            parsedMsgId = parts[1]
+            parsedSenderId = parts[2]
+        } else if (parts.size >= 6) { // legacy
+            parsedMsgId = "LEGACY"
+            parsedSenderId = parts[1]
+        }
+        
+        val msgSignature = "$parsedMsgId|$parsedSenderId"
+        
+        // MESH ROUTING: Deduplicate to prevent broadcast storms
+        if (relayedMessageIds.contains(msgSignature)) {
+            Log.d(TAG, "Mesh Routing: Dropping duplicate payload $msgSignature")
+            return
+        }
+        
+        Log.d(TAG, "Mesh Routing: Received new payload $msgSignature, processing and relaying to peers...")
+        relayedMessageIds.add(msgSignature)
+
+        if (parts[0] == "V") {
+            // V|msgId|senderId|senderName|groupKey|durationSec|timestamp|base64Audio
+            if (parts.size >= 8) {
+                val msgId = parts[1]
+                val senderId = parts[2]
+                val senderName = parts[3]
+                val groupKey = parts[4]
+                val durationSec = parts[5].toIntOrNull() ?: 0
+                val timestamp = parts[6].toLongOrNull() ?: System.currentTimeMillis()
+                val base64Audio = parts[7]
+                
+                try {
+                    val audioBytes = android.util.Base64.decode(base64Audio, android.util.Base64.DEFAULT)
+                    val audioFile = java.io.File(context.cacheDir, "mesh_audio_$msgId.m4a")
+                    java.io.FileOutputStream(audioFile).use { it.write(audioBytes) }
+                    
+                    val msg = ChatMessage(
+                        senderName = senderName,
+                        senderId = senderId,
+                        payloadEncrypted = MeshCrypto.encrypt("Voice Memo [${durationSec}s]", groupKey),
+                        timestamp = timestamp,
+                        isVoice = true,
+                        audioPath = audioFile.absolutePath,
+                        durationSec = durationSec,
+                        encryptionKeyName = groupKey
+                    )
+                    repository.insertMessage(msg)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to decode/save audio: ${e.message}")
+                }
+            }
+        } else if (parts[0] == "T") {
+            // T|msgId|senderId|senderName|groupKey|encryptedPayload|timestamp
+            if (parts.size >= 7) {
+                val msg = ChatMessage(
+                    senderName = parts[3],
+                    senderId = parts[2],
+                    payloadEncrypted = parts[5],
+                    timestamp = parts[6].toLongOrNull() ?: System.currentTimeMillis(),
+                    encryptionKeyName = parts[4]
+                )
+                repository.insertMessage(msg)
+            }
+        } else {
+            // Legacy format fallback
+            if (parts.size >= 6) {
+                val msg = ChatMessage(
+                    senderName = parts[2],
+                    senderId = parts[1],
+                    payloadEncrypted = parts[4],
+                    timestamp = parts[5].toLongOrNull() ?: System.currentTimeMillis(),
+                    encryptionKeyName = parts[3]
+                )
+                repository.insertMessage(msg)
+            }
+        }
+        
+        // MESH ROUTING: Relay payload to other peers
+        if (parsedMsgId != "LEGACY") {
+            broadcastRawPayload(payloadStr, parsedMsgId)
+        }
+    }
+
+    // --- REAL MESH BROADCAST ENGINE ---
 
     suspend fun broadcastRealMessage(msg: ChatMessage) {
-        val payloadStr = "${msg.id}|${msg.senderId}|${msg.encryptionKeyName}|${msg.payloadEncrypted}|${msg.timestamp}"
-        val payloadBytes = payloadStr.toByteArray(Charsets.UTF_8)
+        val payloadStr = if (msg.isVoice && msg.audioPath != null) {
+            try {
+                val audioBytes = java.io.File(msg.audioPath).readBytes()
+                val audioBase64 = android.util.Base64.encodeToString(audioBytes, android.util.Base64.NO_WRAP)
+                "V|${msg.id}|${msg.senderId}|${msg.senderName}|${msg.encryptionKeyName}|${msg.durationSec}|${msg.timestamp}|$audioBase64"
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to read audio for broadcast: ${e.message}")
+                "T|${msg.id}|${msg.senderId}|${msg.senderName}|${msg.encryptionKeyName}|${msg.payloadEncrypted}|${msg.timestamp}"
+            }
+        } else {
+            "T|${msg.id}|${msg.senderId}|${msg.senderName}|${msg.encryptionKeyName}|${msg.payloadEncrypted}|${msg.timestamp}"
+        }
+        
+        // Track locally to prevent bouncing our own msg
+        val msgSignature = "${msg.id}|${msg.senderId}"
+        relayedMessageIds.add(msgSignature)
 
-        val devices = discoveredDevices.values.toList()
+        broadcastRawPayload(payloadStr, msg.id.toString())
+    }
+    
+    private fun broadcastRawPayload(payloadStr: String, chunkMsgId: String) {
+        val payloadBytes = payloadStr.toByteArray(Charsets.UTF_8)
+        
+        val chunkSize = 450
+        val chunks = payloadBytes.toList().chunked(chunkSize).map { it.toByteArray() }
+        val totalChunks = chunks.size
+
+        val devices = discoveredDevices.values.distinctBy { it.address }
         for (device in devices) {
             try {
                 val gattCallback = object : android.bluetooth.BluetoothGattCallback() {
+                    var currentChunk = 0
+                    
                     override fun onConnectionStateChange(gatt: android.bluetooth.BluetoothGatt?, status: Int, newState: Int) {
                         if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) {
+                            var mtuRequested = false
                             try {
-                                gatt?.requestMtu(512)
+                                mtuRequested = gatt?.requestMtu(512) == true
                             } catch (e: SecurityException) {
                                 Log.e(TAG, "Missing connect permission for requestMtu")
+                            }
+                            if (!mtuRequested) {
+                                try {
+                                    gatt?.discoverServices()
+                                } catch (e: SecurityException) {
+                                    Log.e(TAG, "Missing connect permission for discoverServices")
+                                }
                             }
                         } else if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
                             try {
@@ -309,28 +487,72 @@ class BluetoothMeshEngine(
 
                     override fun onServicesDiscovered(gatt: android.bluetooth.BluetoothGatt?, status: Int) {
                         if (status == android.bluetooth.BluetoothGatt.GATT_SUCCESS) {
+                            sendNextChunk(gatt)
+                        } else {
+                            try {
+                                gatt?.disconnect()
+                                gatt?.close()
+                            } catch (e: SecurityException) {}
+                        }
+                    }
+                    
+                    private fun sendNextChunk(gatt: android.bluetooth.BluetoothGatt?) {
+                        if (currentChunk < totalChunks) {
+                            val chunkData = chunks[currentChunk]
+                            val header = "C|$chunkMsgId|$currentChunk|$totalChunks|".toByteArray(Charsets.UTF_8)
+                            val packet = header + chunkData
+                            
                             val service = gatt?.getService(MESH_SERVICE_UUID)
                             val characteristic = service?.getCharacteristic(MESH_CHARACTERISTIC_UUID)
                             if (characteristic != null) {
-                                characteristic.value = payloadBytes
                                 try {
-                                    gatt.writeCharacteristic(characteristic)
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                        gatt.writeCharacteristic(
+                                            characteristic,
+                                            packet,
+                                            android.bluetooth.BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                                        )
+                                    } else {
+                                        @Suppress("DEPRECATION")
+                                        characteristic.value = packet
+                                        characteristic.writeType = android.bluetooth.BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                                        @Suppress("DEPRECATION")
+                                        gatt.writeCharacteristic(characteristic)
+                                    }
                                 } catch (e: SecurityException) {
                                     Log.e(TAG, "Missing connect permission for writeCharacteristic")
                                 }
                             } else {
-                                try { gatt?.close() } catch (e: SecurityException) {}
+                                try {
+                                    gatt?.disconnect()
+                                    gatt?.close()
+                                } catch (e: SecurityException) {}
                             }
                         } else {
-                            try { gatt?.close() } catch (e: SecurityException) {}
+                            try {
+                                gatt?.disconnect()
+                                gatt?.close()
+                            } catch (e: SecurityException) {}
                         }
                     }
 
                     override fun onCharacteristicWrite(gatt: android.bluetooth.BluetoothGatt?, characteristic: android.bluetooth.BluetoothGattCharacteristic?, status: Int) {
-                        try { gatt?.close() } catch (e: SecurityException) {}
+                        if (status == android.bluetooth.BluetoothGatt.GATT_SUCCESS) {
+                            currentChunk++
+                            sendNextChunk(gatt)
+                        } else {
+                            try {
+                                gatt?.disconnect()
+                                gatt?.close()
+                            } catch (e: SecurityException) {}
+                        }
                     }
                 }
-                device.connectGatt(context, false, gattCallback)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    device.connectGatt(context, false, gattCallback, android.bluetooth.BluetoothDevice.TRANSPORT_LE)
+                } else {
+                    device.connectGatt(context, false, gattCallback)
+                }
             } catch (e: SecurityException) {
                 Log.e(TAG, "SecurityException in connectGatt: ${e.message}")
             } catch (e: Exception) {

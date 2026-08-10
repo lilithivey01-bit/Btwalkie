@@ -33,10 +33,19 @@ fun TuningWheel(
     modifier: Modifier = Modifier
 ) {
     var dragAccumulator by remember { mutableFloatStateOf(0f) }
+    var localFrequency by remember { mutableFloatStateOf(currentFrequency) }
+    
+    // Sync local state when external state changes, but only if we're not actively dragging
+    LaunchedEffect(currentFrequency) {
+        if (dragAccumulator == 0f) {
+            localFrequency = currentFrequency
+        }
+    }
+
     val view = LocalView.current
     
     // Sensitivity
-    val dragSensitivity = 15f // pixels per 0.05 step
+    val dragSensitivity = 3f // pixels per 0.05 step
 
     Box(
         modifier = modifier
@@ -46,28 +55,37 @@ fun TuningWheel(
             .background(TacticalDark)
             .border(2.dp, TacticalBorder, RoundedCornerShape(8.dp))
             .pointerInput(Unit) {
-                detectHorizontalDragGestures { change, dragAmount ->
-                    change.consume()
-                    dragAccumulator += dragAmount
-                    
-                    if (Math.abs(dragAccumulator) >= dragSensitivity) {
-                        val steps = (dragAccumulator / dragSensitivity).toInt()
-                        dragAccumulator -= steps * dragSensitivity
+                detectHorizontalDragGestures(
+                    onDragStart = { 
+                        localFrequency = currentFrequency
+                        dragAccumulator = 0f
+                    },
+                    onDragEnd = { dragAccumulator = 0f },
+                    onDragCancel = { dragAccumulator = 0f },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragAccumulator += dragAmount
                         
-                        // we want dragging right to increase, dragging left to decrease
-                        var newFreq = currentFrequency + (steps * 0.05f)
-                        newFreq = (newFreq * 100f).roundToInt() / 100f // round to 2 decimals
-                        
-                        // Clamp frequency to standard VHF range, e.g., 144.00 to 148.00
-                        if (newFreq < 144.00f) newFreq = 144.00f
-                        if (newFreq > 148.00f) newFreq = 148.00f
-                        
-                        if (newFreq != currentFrequency) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            onFrequencyChange(newFreq)
+                        if (Math.abs(dragAccumulator) >= dragSensitivity) {
+                            val steps = (dragAccumulator / dragSensitivity).toInt()
+                            dragAccumulator -= steps * dragSensitivity
+                            
+                            // we want dragging right to increase, dragging left to decrease
+                            var newFreq = localFrequency + (steps * 0.05f)
+                            newFreq = (newFreq * 100f).roundToInt() / 100f // round to 2 decimals
+                            
+                            // Clamp frequency to standard VHF range, e.g., 144.00 to 148.00
+                            if (newFreq < 144.00f) newFreq = 144.00f
+                            if (newFreq > 148.00f) newFreq = 148.00f
+                            
+                            if (newFreq != localFrequency) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                localFrequency = newFreq
+                                onFrequencyChange(newFreq)
+                            }
                         }
                     }
-                }
+                )
             },
         contentAlignment = Alignment.Center
     ) {
@@ -82,7 +100,7 @@ fun TuningWheel(
             // Frequency Display
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = String.format("%.2f", currentFrequency),
+                    text = String.format("%.2f", localFrequency),
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 36.sp,

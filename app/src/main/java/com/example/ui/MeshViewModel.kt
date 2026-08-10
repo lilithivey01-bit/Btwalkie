@@ -87,6 +87,11 @@ class MeshViewModel(
                 repository.updateMyId(profile.deviceId)
             }
         }
+        // Auto-start physical BLE mesh networking
+        viewModelScope.launch {
+            delay(500)
+            bleEngine.startRealBleMesh()
+        }
     }
 
     fun updateLocalProfile(username: String, avatar: String, isPrivate: Boolean) {
@@ -225,8 +230,19 @@ class MeshViewModel(
         }
     }
 
+    private var restartBleJob: kotlinx.coroutines.Job? = null
+
     fun updateGroupKey(newKey: String) {
+        val oldKey = repository.groupKey.value
         repository.updateGroupKey(newKey)
+        if (oldKey != newKey && bleEngine.isPhysicalMeshRunning.value) {
+            restartBleJob?.cancel()
+            restartBleJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(500)
+                bleEngine.stopRealBleMesh()
+                bleEngine.startRealBleMesh()
+            }
+        }
     }
 
     fun updateCallSign(newSign: String) {

@@ -33,7 +33,8 @@ data class MeshPeer(
     val lastSeen: Long = System.currentTimeMillis(),
     val batteryPercent: Int = 100,
     val isDirect: Boolean = true,
-    val status: String = "ACTIVE" // "ACTIVE", "ECO", "OFFLINE"
+    val status: String = "ACTIVE", // "ACTIVE", "ECO", "OFFLINE"
+    val currentFrequency: String = ""
 )
 
 @Entity(tableName = "local_profile")
@@ -109,7 +110,7 @@ interface ContactDao {
     suspend fun clearAllContacts()
 }
 
-@Database(entities = [ChatMessage::class, MeshPeer::class, MeshContact::class, LocalProfile::class], version = 3, exportSchema = false)
+@Database(entities = [ChatMessage::class, MeshPeer::class, MeshContact::class, LocalProfile::class], version = 4, exportSchema = false)
 abstract class MeshDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun peerDao(): PeerDao

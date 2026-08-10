@@ -57,6 +57,8 @@ import com.example.ui.MeshViewModel
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 
 // Immersive UI Theme Colors (Deep Amethyst & Glowing Lavender)
 val TacticalDark = Color(0xFF141218)
@@ -156,6 +158,7 @@ fun MeshTalkApp(viewModel: MeshViewModel) {
                 } else {
                     context.startService(serviceIntent)
                 }
+                viewModel.togglePhysicalMesh(true)
             }
             
             val localProfile by viewModel.localProfile.collectAsState()
@@ -572,6 +575,7 @@ fun RadioChatScreen(viewModel: MeshViewModel) {
     
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     var textInput by remember { mutableStateOf("") }
 
     val infiniteTransition = rememberInfiniteTransition(label = "ptt_halo")
@@ -627,9 +631,9 @@ fun RadioChatScreen(viewModel: MeshViewModel) {
                     fontSize = 11.sp,
                     color = if (lowPowerActive) TacticalAmber else TacticalGreen
                 )
-                val activePeersCount = peers.count { it.status == "ACTIVE" }
+                val activePeersOnFreq = peers.count { it.status == "ACTIVE" && it.currentFrequency == groupKey }
                 Text(
-                    text = "STATUS: $activePeersCount PEERS IN RANGE",
+                    text = "STATUS: $activePeersOnFreq ON FREQUENCY",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
                     color = TacticalTextMuted
@@ -901,8 +905,10 @@ fun RadioChatScreen(viewModel: MeshViewModel) {
                                     .pointerInput(Unit) {
                                         detectTapGestures(
                                             onPress = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 viewModel.startRecordingAudio()
                                                 tryAwaitRelease()
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 viewModel.stopRecordingAudioAndSend()
                                             }
                                         )
