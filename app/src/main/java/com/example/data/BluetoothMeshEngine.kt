@@ -33,8 +33,8 @@ class BluetoothMeshEngine(
     private val TAG = "MeshTalkBLE"
     
     // Core Service UUID for our Custom encrypted Walkie-Talkie Mesh Network
-    private val MESH_SERVICE_UUID = UUID.fromString("f03e12a4-bc32-4d22-8df2-ef0218b829cc")
-    private val MESH_CHARACTERISTIC_UUID = UUID.fromString("f03e12a5-bc32-4d22-8df2-ef0218b829cc")
+    private val MESH_SERVICE_UUID = UUID.fromString("00001337-0000-1000-8000-00805F9B34FB")
+    private val MESH_CHARACTERISTIC_UUID = UUID.fromString("00001338-0000-1000-8000-00805F9B34FB")
 
     // Bluetooth system adaptors
     private var bluetoothAdapter: BluetoothAdapter? = null
@@ -151,20 +151,15 @@ class BluetoothMeshEngine(
 
             val myIdBytes = repository.myId.value.toByteArray(Charsets.UTF_8).take(8).toByteArray()
             val freqString = repository.groupKey.value
-            val combinedPayload = "${repository.myId.value}|$freqString".toByteArray(Charsets.UTF_8).take(25).toByteArray()
+            val combinedPayload = "${repository.myId.value}|$freqString".toByteArray(Charsets.UTF_8).take(20).toByteArray()
 
             val advertiseData = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
-                .addServiceUuid(ParcelUuid(MESH_SERVICE_UUID))
-                .build()
-                
-            val scanResponseData = AdvertiseData.Builder()
-                .setIncludeDeviceName(false)
-                .addManufacturerData(0xFFFF, combinedPayload)
+                .addServiceData(ParcelUuid(MESH_SERVICE_UUID), combinedPayload)
                 .build()
 
             // Start Advertising
-            bleAdvertiser?.startAdvertising(advertiseSettings, advertiseData, scanResponseData, advertiseCallback)
+            bleAdvertiser?.startAdvertising(advertiseSettings, advertiseData, null, advertiseCallback)
             _isPhysicalMeshRunning.value = true
             Log.i(TAG, "Physical BLE Mesh advertising and scanning started successfully.")
             return true
@@ -206,22 +201,16 @@ class BluetoothMeshEngine(
                 val rssi = it.rssi
                 val mac = device.address
 
-                val mfgData = it.scanRecord?.getManufacturerSpecificData(0xFFFF)
+                val serviceData = it.scanRecord?.getServiceData(ParcelUuid(MESH_SERVICE_UUID))
                 
                 var parsedId = mac
                 var parsedFreq = ""
                 
-                if (mfgData != null && mfgData.isNotEmpty()) {
-                    val str = String(mfgData, Charsets.UTF_8).trim()
+                if (serviceData != null && serviceData.isNotEmpty()) {
+                    val str = String(serviceData, Charsets.UTF_8).trim()
                     val parts = str.split("|")
                     if (parts.isNotEmpty()) parsedId = parts[0]
                     if (parts.size > 1) parsedFreq = parts[1]
-                } else {
-                    // Fallback to legacy service data if we receive it
-                    val serviceData = it.scanRecord?.getServiceData(ParcelUuid(MESH_SERVICE_UUID))
-                    if (serviceData != null && serviceData.isNotEmpty()) {
-                        parsedId = String(serviceData, Charsets.UTF_8).trim()
-                    }
                 }
                 
                 val name = if (parsedId != mac) "Peer-$parsedId" else (device.name ?: "Peer-$mac")
@@ -444,16 +433,15 @@ class BluetoothMeshEngine(
     
     private fun broadcastRawPayload(payloadStr: String, chunkMsgId: String) {
         val payloadBytes = payloadStr.toByteArray(Charsets.UTF_8)
-        
-        val chunkSize = 450
-        val chunks = payloadBytes.toList().chunked(chunkSize).map { it.toByteArray() }
-        val totalChunks = chunks.size
-
         val devices = discoveredDevices.values.distinctBy { it.address }
+        
         for (device in devices) {
             try {
                 val gattCallback = object : android.bluetooth.BluetoothGattCallback() {
                     var currentChunk = 0
+                    var negotiatedMtu = 23 // Default BLE MTU
+                    var deviceChunks: List<ByteArray> = emptyList()
+                    var totalDeviceChunks = 0
                     
                     override fun onConnectionStateChange(gatt: android.bluetooth.BluetoothGatt?, status: Int, newState: Int) {
                         if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) {
@@ -478,6 +466,7 @@ class BluetoothMeshEngine(
                     }
 
                     override fun onMtuChanged(gatt: android.bluetooth.BluetoothGatt?, mtu: Int, status: Int) {
+                        negotiatedMtu = mtu
                         try {
                             gatt?.discoverServices()
                         } catch (e: SecurityException) {
@@ -487,6 +476,10 @@ class BluetoothMeshEngine(
 
                     override fun onServicesDiscovered(gatt: android.bluetooth.BluetoothGatt?, status: Int) {
                         if (status == android.bluetooth.BluetoothGatt.GATT_SUCCESS) {
+                            // Calculate safe chunk size based on MTU (subtract 30 bytes for header/GATT overhead)
+                            val safeChunkSize = if (negotiatedMtu <= 23) 5 else negotiatedMtu - 30
+                            deviceChunks = payloadBytes.toList().chunked(safeChunkSize).map { it.toByteArray() }
+                            totalDeviceChunks = deviceChunks.size
                             sendNextChunk(gatt)
                         } else {
                             try {
@@ -497,9 +490,9 @@ class BluetoothMeshEngine(
                     }
                     
                     private fun sendNextChunk(gatt: android.bluetooth.BluetoothGatt?) {
-                        if (currentChunk < totalChunks) {
-                            val chunkData = chunks[currentChunk]
-                            val header = "C|$chunkMsgId|$currentChunk|$totalChunks|".toByteArray(Charsets.UTF_8)
+                        if (currentChunk < totalDeviceChunks) {
+                            val chunkData = deviceChunks[currentChunk]
+                            val header = "C|$chunkMsgId|$currentChunk|$totalDeviceChunks|".toByteArray(Charsets.UTF_8)
                             val packet = header + chunkData
                             
                             val service = gatt?.getService(MESH_SERVICE_UUID)

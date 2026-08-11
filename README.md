@@ -22,3 +22,6 @@
 - Database migrated to version 4 to support frequency-aware peer tracking.
 # Changelog
 - Actually implemented Mesh Relaying to deduplicate incoming messages and relay them to all peers in range, establishing a true multi-hop mesh network.
+# Changelog
+- Fixed Bluetooth BLE Advertising failures on older/tablet devices by optimizing payload into Service Data and using a 16-bit UUID.
+- Fixed Voice/Text messages failing to send by dynamically adjusting chunk sizes based on the per-device negotiated GATT MTU.
