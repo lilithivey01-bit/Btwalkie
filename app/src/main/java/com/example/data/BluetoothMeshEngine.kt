@@ -155,11 +155,16 @@ class BluetoothMeshEngine(
 
             val advertiseData = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
+                .addServiceUuid(ParcelUuid(MESH_SERVICE_UUID))
+                .build()
+
+            val scanResponseData = AdvertiseData.Builder()
+                .setIncludeDeviceName(false)
                 .addServiceData(ParcelUuid(MESH_SERVICE_UUID), combinedPayload)
                 .build()
 
             // Start Advertising
-            bleAdvertiser?.startAdvertising(advertiseSettings, advertiseData, null, advertiseCallback)
+            bleAdvertiser?.startAdvertising(advertiseSettings, advertiseData, scanResponseData, advertiseCallback)
             _isPhysicalMeshRunning.value = true
             Log.i(TAG, "Physical BLE Mesh advertising and scanning started successfully.")
             return true
@@ -197,19 +202,25 @@ class BluetoothMeshEngine(
         override fun onScanResult(callbackType: Int, result: ScanResult?) {
             super.onScanResult(callbackType, result)
             result?.let {
+                val scanRecord = it.scanRecord ?: return@let
+                val serviceData = scanRecord.getServiceData(ParcelUuid(MESH_SERVICE_UUID))
+                val hasServiceUuid = scanRecord.serviceUuids?.contains(ParcelUuid(MESH_SERVICE_UUID)) == true
+                
+                if (!hasServiceUuid && serviceData == null) {
+                    return@let
+                }
+
                 val device = it.device
                 val rssi = it.rssi
                 val mac = device.address
 
-                val serviceData = it.scanRecord?.getServiceData(ParcelUuid(MESH_SERVICE_UUID))
-                
                 var parsedId = mac
                 var parsedFreq = ""
                 
                 if (serviceData != null && serviceData.isNotEmpty()) {
                     val str = String(serviceData, Charsets.UTF_8).trim()
                     val parts = str.split("|")
-                    if (parts.isNotEmpty()) parsedId = parts[0]
+                    if (parts.isNotEmpty() && parts[0].isNotBlank()) parsedId = parts[0]
                     if (parts.size > 1) parsedFreq = parts[1]
                 }
                 
@@ -476,8 +487,10 @@ class BluetoothMeshEngine(
 
                     override fun onServicesDiscovered(gatt: android.bluetooth.BluetoothGatt?, status: Int) {
                         if (status == android.bluetooth.BluetoothGatt.GATT_SUCCESS) {
-                            // Calculate safe chunk size based on MTU (subtract 30 bytes for header/GATT overhead)
-                            val safeChunkSize = if (negotiatedMtu <= 23) 5 else negotiatedMtu - 30
+                            // Calculate safe chunk size based on MTU
+                            val maxAttSize = if (negotiatedMtu > 23) negotiatedMtu - 3 else 20
+                            val estimatedHeader = "C|$chunkMsgId|999|999|".length
+                            val safeChunkSize = if (maxAttSize > estimatedHeader) maxAttSize - estimatedHeader else 2
                             deviceChunks = payloadBytes.toList().chunked(safeChunkSize).map { it.toByteArray() }
                             totalDeviceChunks = deviceChunks.size
                             sendNextChunk(gatt)

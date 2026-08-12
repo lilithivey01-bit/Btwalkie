@@ -25,3 +25,5 @@
 # Changelog
 - Fixed Bluetooth BLE Advertising failures on older/tablet devices by optimizing payload into Service Data and using a 16-bit UUID.
 - Fixed Voice/Text messages failing to send by dynamically adjusting chunk sizes based on the per-device negotiated GATT MTU.
+# Changelog
+- Moved custom payload into Scan Response Data to prevent device-specific advertisement truncation (fixes phone not seeing tablet).
