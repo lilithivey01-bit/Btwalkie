@@ -15,6 +15,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
 import android.util.Log
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,7 +45,7 @@ class BluetoothMeshEngine(
     private var gattServer: android.bluetooth.BluetoothGattServer? = null
     private var bluetoothManager: BluetoothManager? = null
 
-    private val discoveredDevices = mutableMapOf<String, android.bluetooth.BluetoothDevice>()
+    private val discoveredDevices = ConcurrentHashMap<String, android.bluetooth.BluetoothDevice>()
 
     // Engine States
     private val _isBluetoothSupported = MutableStateFlow(false)
@@ -64,7 +66,7 @@ class BluetoothMeshEngine(
     private val _meshRadioFrequency = MutableStateFlow("2.4 GHz (BLE Channels)")
     val meshRadioFrequency = _meshRadioFrequency.asStateFlow()
 
-    private val relayedMessageIds = mutableSetOf<String>()
+    private val relayedMessageIds = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
     private var realBleJob: Job? = null
 
@@ -260,7 +262,7 @@ class BluetoothMeshEngine(
     }
 
     // Store chunks: msgId -> map(chunkIndex -> data)
-    private val incomingMessageChunks = mutableMapOf<String, MutableMap<Int, ByteArray>>()
+    private val incomingMessageChunks = ConcurrentHashMap<String, ConcurrentHashMap<Int, ByteArray>>()
 
     private val gattServerCallback = object : android.bluetooth.BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: android.bluetooth.BluetoothDevice?, status: Int, newState: Int) {
@@ -304,7 +306,7 @@ class BluetoothMeshEngine(
                                 val headerLength = fourthPipe + 1
                                 val chunkData = value.copyOfRange(headerLength, value.size)
                                 
-                                val msgChunks = incomingMessageChunks.getOrPut(msgId) { mutableMapOf() }
+                                val msgChunks = incomingMessageChunks.getOrPut(msgId) { ConcurrentHashMap() }
                                 msgChunks[chunkIdx] = chunkData
                                 
                                 if (msgChunks.size == totalChunks) {

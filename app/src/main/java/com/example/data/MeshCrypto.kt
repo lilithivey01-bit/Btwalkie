@@ -1,21 +1,31 @@
 package com.example.data
 
 import android.util.Base64
-import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 object MeshCrypto {
     private const val ALGORITHM = "AES/CBC/PKCS5Padding"
+    private const val ITERATIONS = 10000
+    private const val KEY_LENGTH = 256
+
+    private fun deriveKey(passKey: String, salt: ByteArray): SecretKeySpec {
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val spec = PBEKeySpec(passKey.toCharArray(), salt, ITERATIONS, KEY_LENGTH)
+        val tmp = factory.generateSecret(spec)
+        return SecretKeySpec(tmp.encoded, "AES")
+    }
 
     fun encrypt(plainText: String, passKey: String): String {
         return try {
-            val keyBytes = MessageDigest.getInstance("SHA-256").digest(passKey.toByteArray(Charsets.UTF_8))
-            val keySpec = SecretKeySpec(keyBytes.copyOfRange(0, 16), "AES")
+            val salt = ByteArray(16)
+            SecureRandom().nextBytes(salt)
+            val keySpec = deriveKey(passKey, salt)
             
-            // Generate random 16-byte IV
             val iv = ByteArray(16)
             SecureRandom().nextBytes(iv)
             val ivSpec = IvParameterSpec(iv)
@@ -24,10 +34,11 @@ object MeshCrypto {
             cipher.init(Cipher.ENCRYPT_MODE, keySpec, ivSpec)
             val encryptedBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
             
-            // Prepend IV to ciphertext
-            val combinedBytes = ByteArray(iv.size + encryptedBytes.size)
-            System.arraycopy(iv, 0, combinedBytes, 0, iv.size)
-            System.arraycopy(encryptedBytes, 0, combinedBytes, iv.size, encryptedBytes.size)
+            // Format: SALT (16) + IV (16) + CIPHERTEXT
+            val combinedBytes = ByteArray(salt.size + iv.size + encryptedBytes.size)
+            System.arraycopy(salt, 0, combinedBytes, 0, salt.size)
+            System.arraycopy(iv, 0, combinedBytes, salt.size, iv.size)
+            System.arraycopy(encryptedBytes, 0, combinedBytes, salt.size + iv.size, encryptedBytes.size)
             
             Base64.encodeToString(combinedBytes, Base64.NO_WRAP)
         } catch (e: Exception) {
@@ -38,21 +49,20 @@ object MeshCrypto {
     fun decrypt(cipherText: String, passKey: String): String {
         if (cipherText == "ENCRYPTION_ERROR") return "[Decryption Error]"
         return try {
-            val keyBytes = MessageDigest.getInstance("SHA-256").digest(passKey.toByteArray(Charsets.UTF_8))
-            val keySpec = SecretKeySpec(keyBytes.copyOfRange(0, 16), "AES")
-            
             val combinedBytes = Base64.decode(cipherText, Base64.NO_WRAP)
-            if (combinedBytes.size < 16) return "[Decryption failed: Bad Payload]"
+            if (combinedBytes.size < 32) return "[Decryption failed: Bad Payload]" // 16 salt + 16 iv
             
-            // Extract IV (first 16 bytes)
+            val salt = ByteArray(16)
+            System.arraycopy(combinedBytes, 0, salt, 0, 16)
+            val keySpec = deriveKey(passKey, salt)
+            
             val iv = ByteArray(16)
-            System.arraycopy(combinedBytes, 0, iv, 0, 16)
+            System.arraycopy(combinedBytes, 16, iv, 0, 16)
             val ivSpec = IvParameterSpec(iv)
             
-            // Extract ciphertext (the rest)
-            val cipherBytesSize = combinedBytes.size - 16
+            val cipherBytesSize = combinedBytes.size - 32
             val cipherBytes = ByteArray(cipherBytesSize)
-            System.arraycopy(combinedBytes, 16, cipherBytes, 0, cipherBytesSize)
+            System.arraycopy(combinedBytes, 32, cipherBytes, 0, cipherBytesSize)
 
             val cipher = Cipher.getInstance(ALGORITHM)
             cipher.init(Cipher.DECRYPT_MODE, keySpec, ivSpec)

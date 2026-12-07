@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -161,7 +162,7 @@ fun MeshTalkApp(viewModel: MeshViewModel) {
                 viewModel.togglePhysicalMesh(true)
             }
             
-            val localProfile by viewModel.localProfile.collectAsState()
+            val localProfile by viewModel.localProfile.collectAsStateWithLifecycle()
             if (localProfile.username == "UNKNOWN") {
                 OnboardingScreen(viewModel)
             } else {
@@ -298,9 +299,9 @@ fun OnboardingScreen(viewModel: MeshViewModel) {
 @Composable
 fun MainTacticalInterface(viewModel: MeshViewModel) {
     var selectedTab by remember { mutableStateOf(0) }
-    val lowPowerActive by viewModel.lowPowerMode.collectAsState()
-    val callSign by viewModel.callSign.collectAsState()
-    val isPhysicalMeshRunning by viewModel.isPhysicalMeshRunning.collectAsState()
+    val lowPowerActive by viewModel.lowPowerMode.collectAsStateWithLifecycle()
+    val callSign by viewModel.callSign.collectAsStateWithLifecycle()
+    val isPhysicalMeshRunning by viewModel.isPhysicalMeshRunning.collectAsStateWithLifecycle()
     
     val pulseTransition = rememberInfiniteTransition(label = "pulse")
     val batteryPulse by pulseTransition.animateFloat(
@@ -563,15 +564,15 @@ fun MainTacticalInterface(viewModel: MeshViewModel) {
 
 @Composable
 fun RadioChatScreen(viewModel: MeshViewModel) {
-    val messages by viewModel.messages.collectAsState()
-    val groupKey by viewModel.groupKey.collectAsState()
-    val isRecording by viewModel.isRecording.collectAsState()
-    val recordingSeconds by viewModel.recordingSeconds.collectAsState()
-    val playingMessageId by viewModel.playingMessageId.collectAsState()
-    val lowPowerActive by viewModel.lowPowerMode.collectAsState()
-    val searchQuery by viewModel.messageSearchQuery.collectAsState()
-    val peers by viewModel.peers.collectAsState()
-    val myId by viewModel.myId.collectAsState()
+    val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val groupKey by viewModel.groupKey.collectAsStateWithLifecycle()
+    val isRecording by viewModel.isRecording.collectAsStateWithLifecycle()
+    val recordingSeconds by viewModel.recordingSeconds.collectAsStateWithLifecycle()
+    val playingMessageId by viewModel.playingMessageId.collectAsStateWithLifecycle()
+    val lowPowerActive by viewModel.lowPowerMode.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.messageSearchQuery.collectAsStateWithLifecycle()
+    val peers by viewModel.peers.collectAsStateWithLifecycle()
+    val myId by viewModel.myId.collectAsStateWithLifecycle()
     
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -1112,11 +1113,11 @@ fun ChatMessageCard(
 
 @Composable
 fun MeshMapScreen(viewModel: MeshViewModel) {
-    val peers by viewModel.peers.collectAsState()
-    val lowPowerActive by viewModel.lowPowerMode.collectAsState()
-    val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
-    val isPhysicalMeshRunning by viewModel.isPhysicalMeshRunning.collectAsState()
-    val myId by viewModel.myId.collectAsState()
+    val peers by viewModel.peers.collectAsStateWithLifecycle()
+    val lowPowerActive by viewModel.lowPowerMode.collectAsStateWithLifecycle()
+    val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsStateWithLifecycle()
+    val isPhysicalMeshRunning by viewModel.isPhysicalMeshRunning.collectAsStateWithLifecycle()
+    val myId by viewModel.myId.collectAsStateWithLifecycle()
     
     val pulseTransition = rememberInfiniteTransition(label = "pulse")
     val radarSweep by pulseTransition.animateFloat(
@@ -1510,10 +1511,10 @@ fun PeerCard(peer: MeshPeer, lowPowerActive: Boolean) {
 
 @Composable
 fun ContactsScreen(viewModel: MeshViewModel) {
-    val peers by viewModel.peers.collectAsState()
-    val contacts by viewModel.contacts.collectAsState()
-    val localProfile by viewModel.localProfile.collectAsState()
-    val lowPowerActive by viewModel.lowPowerMode.collectAsState()
+    val peers by viewModel.peers.collectAsStateWithLifecycle()
+    val contacts by viewModel.contacts.collectAsStateWithLifecycle()
+    val localProfile by viewModel.localProfile.collectAsStateWithLifecycle()
+    val lowPowerActive by viewModel.lowPowerMode.collectAsStateWithLifecycle()
 
     val pendingRequests = remember(contacts) {
         contacts.filter { it.status == "REQUEST_RECEIVED" || it.status == "REQUEST_SENT" }
@@ -1967,15 +1968,15 @@ fun ContactsScreen(viewModel: MeshViewModel) {
 
 @Composable
 fun TacticalSetupScreen(viewModel: MeshViewModel) {
-    val lowPowerActive by viewModel.lowPowerMode.collectAsState()
-    val groupKey by viewModel.groupKey.collectAsState()
-    val callSign by viewModel.callSign.collectAsState()
-    val myId by viewModel.myId.collectAsState()
-    val isPhysicalMeshRunning by viewModel.isPhysicalMeshRunning.collectAsState()
-    val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
-    val isBluetoothSupported by viewModel.isBluetoothSupported.collectAsState()
-    val batteryProjection by viewModel.batteryProjectionHours.collectAsState()
-    val localProfile by viewModel.localProfile.collectAsState()
+    val lowPowerActive by viewModel.lowPowerMode.collectAsStateWithLifecycle()
+    val groupKey by viewModel.groupKey.collectAsStateWithLifecycle()
+    val callSign by viewModel.callSign.collectAsStateWithLifecycle()
+    val myId by viewModel.myId.collectAsStateWithLifecycle()
+    val isPhysicalMeshRunning by viewModel.isPhysicalMeshRunning.collectAsStateWithLifecycle()
+    val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsStateWithLifecycle()
+    val isBluetoothSupported by viewModel.isBluetoothSupported.collectAsStateWithLifecycle()
+    val batteryProjection by viewModel.batteryProjectionHours.collectAsStateWithLifecycle()
+    val localProfile by viewModel.localProfile.collectAsStateWithLifecycle()
 
     var signInput by remember(localProfile.username) { mutableStateOf(localProfile.username) }
     var selectedAvatar by remember(localProfile.avatarEmoji) { mutableStateOf(localProfile.avatarEmoji) }
@@ -2135,7 +2136,7 @@ fun TacticalSetupScreen(viewModel: MeshViewModel) {
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    val frequency by viewModel.tuningFrequency.collectAsState()
+                    val frequency by viewModel.tuningFrequency.collectAsStateWithLifecycle()
                     TuningWheel(
                         currentFrequency = frequency,
                         onFrequencyChange = { newFreq ->
@@ -2359,7 +2360,7 @@ fun TacticalSetupScreen(viewModel: MeshViewModel) {
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "FREQUENCY: ${viewModel.tuningFrequency.collectAsState().value}",
+                        text = "FREQUENCY: ${viewModel.tuningFrequency.collectAsStateWithLifecycle().value}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = TacticalTextMuted

@@ -1,6 +1,8 @@
 package com.example.data
 
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,20 +24,20 @@ class MeshRepository(
     private val _myId = MutableStateFlow("UNKNOWN")
     val myId: StateFlow<String> = _myId.asStateFlow()
 
+    private val repoScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
     init {
         // Load and sync profile data
-        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-        kotlinx.coroutines.GlobalScope.launch {
-            contactDao.getLocalProfileFlow().collect { profile ->
-                if (profile != null) {
-                    _callSign.value = profile.username
-                    _myId.value = profile.deviceId
-                } else {
-                    val dId = generateRandomDeviceId()
-                    _myId.value = dId
-                    val newProfile = LocalProfile(username = "UNKNOWN", deviceId = dId)
-                    contactDao.insertLocalProfile(newProfile)
-                }
+        repoScope.launch {
+            val profile = contactDao.getLocalProfile()
+            if (profile != null) {
+                _callSign.value = profile.username
+                _myId.value = profile.deviceId
+            } else {
+                val dId = generateRandomDeviceId()
+                _myId.value = dId
+                val newProfile = LocalProfile(username = "UNKNOWN", deviceId = dId)
+                contactDao.insertLocalProfile(newProfile)
             }
         }
     }
