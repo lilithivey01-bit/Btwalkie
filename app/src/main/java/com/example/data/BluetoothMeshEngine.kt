@@ -38,6 +38,13 @@ class BluetoothMeshEngine(
     private val MESH_SERVICE_UUID = UUID.fromString("00001337-0000-1000-8000-00805F9B34FB")
     private val MESH_CHARACTERISTIC_UUID = UUID.fromString("00001338-0000-1000-8000-00805F9B34FB")
 
+    // The BLE scan response holds at most 31 bytes, so the service data
+    // can't carry the whole group key — "myId|fullKey" gets truncated and
+    // the other phone's frequency check can never match. Advertise only a
+    // short tag of the key instead. The full key still does the message
+    // crypto; the tag is only for matching peers on the same channel.
+    private val GROUP_TAG_LENGTH = 8
+
     // Bluetooth system adaptors
     private var bluetoothAdapter: BluetoothAdapter? = null
     private var bleScanner: BluetoothLeScanner? = null
@@ -66,6 +73,12 @@ class BluetoothMeshEngine(
     private val _meshRadioFrequency = MutableStateFlow("2.4 GHz (BLE Channels)")
     val meshRadioFrequency = _meshRadioFrequency.asStateFlow()
 
+    // Last BLE failure, in plain words for the screen. Null when healthy.
+    // Advertising failures only arrive in a callback, so without this the
+    // UI keeps saying ACTIVE while no other phone can see this one.
+    private val _bleError = MutableStateFlow<String?>(null)
+    val bleError = _bleError.asStateFlow()
+
     private val relayedMessageIds = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
     private var realBleJob: Job? = null
@@ -73,6 +86,11 @@ class BluetoothMeshEngine(
     init {
         bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         bluetoothAdapter = bluetoothManager?.adapter
+        _isBluetoothSupported.value = bluetoothAdapter != null
+        _isBluetoothEnabled.value = bluetoothAdapter?.isEnabled ?: false
+    }
+
+    fun refreshBluetoothState() {
         _isBluetoothSupported.value = bluetoothAdapter != null
         _isBluetoothEnabled.value = bluetoothAdapter?.isEnabled ?: false
     }
@@ -91,7 +109,13 @@ class BluetoothMeshEngine(
     // --- REAL BLE MESH API IMPLEMENTATION ---
 
     fun startRealBleMesh(): Boolean {
+        refreshBluetoothState()
+        if (_isPhysicalMeshRunning.value) {
+            Log.d(TAG, "Physical BLE Mesh already running.")
+            return true
+        }
         if (bluetoothAdapter == null || bluetoothAdapter?.isEnabled != true) {
+            _bleError.value = "Bluetooth is off. Turn it on to use the mesh."
             Log.w(TAG, "Bluetooth not available or disabled.")
             return false
         }
@@ -101,6 +125,7 @@ class BluetoothMeshEngine(
             bleAdvertiser = bluetoothAdapter?.bluetoothLeAdvertiser
 
             if (bleScanner == null || bleAdvertiser == null) {
+                _bleError.value = "This phone's Bluetooth hardware doesn't support BLE advertising or scanning."
                 Log.w(TAG, "BLE Scanner or Advertiser is null. Hardware may not support BLE.")
                 return false
             }
@@ -116,10 +141,6 @@ class BluetoothMeshEngine(
                 .setScanMode(scanMode)
                 .build()
 
-            val scanFilter = android.bluetooth.le.ScanFilter.Builder()
-                .setServiceUuid(ParcelUuid(MESH_SERVICE_UUID))
-                .build()
-
             // Initialize GATT Server
             gattServer = bluetoothManager?.openGattServer(context, gattServerCallback)
             val service = android.bluetooth.BluetoothGattService(MESH_SERVICE_UUID, android.bluetooth.BluetoothGattService.SERVICE_TYPE_PRIMARY)
@@ -132,10 +153,16 @@ class BluetoothMeshEngine(
                         android.bluetooth.BluetoothGattCharacteristic.PERMISSION_WRITE
             )
             service.addCharacteristic(characteristic)
-            gattServer?.addService(service)
+            if (gattServer?.addService(service) != true) {
+                Log.e(TAG, "GATT server failed to add the mesh service.")
+            }
 
-            // Start BLE Scanning
-            bleScanner?.startScan(listOf(scanFilter), scanSettings, scanCallback)
+            // No hardware scan filter: a 16-bit service UUID on the air does
+            // not always match a 128-bit filter UUID in the controller, so a
+            // filtered scan can silently return nothing on some phones. Scan
+            // unfiltered and let scanCallback drop anything that isn't our
+            // mesh (it already checks for the service UUID / service data).
+            bleScanner?.startScan(null, scanSettings, scanCallback)
 
             // Define advertise settings based on power mode
             val advMode = if (_lowPowerMode.value) {
@@ -151,9 +178,9 @@ class BluetoothMeshEngine(
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
                 .build()
 
-            val myIdBytes = repository.myId.value.toByteArray(Charsets.UTF_8).take(8).toByteArray()
-            val freqString = repository.groupKey.value
-            val combinedPayload = "${repository.myId.value}|$freqString".toByteArray(Charsets.UTF_8).take(20).toByteArray()
+            // Short group tag, not the full key — see GROUP_TAG_LENGTH.
+            val groupTag = repository.groupKey.value.take(GROUP_TAG_LENGTH)
+            val combinedPayload = "${repository.myId.value}|$groupTag".toByteArray(Charsets.UTF_8)
 
             val advertiseData = AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
@@ -165,15 +192,21 @@ class BluetoothMeshEngine(
                 .addServiceData(ParcelUuid(MESH_SERVICE_UUID), combinedPayload)
                 .build()
 
-            // Start Advertising
+            // Start Advertising. This is async: success or failure arrives in
+            // advertiseCallback, which owns _isPhysicalMeshRunning from here.
+            // Setting it true here would lie — the screen would say ACTIVE
+            // while nothing is on the air.
             bleAdvertiser?.startAdvertising(advertiseSettings, advertiseData, scanResponseData, advertiseCallback)
-            _isPhysicalMeshRunning.value = true
-            Log.i(TAG, "Physical BLE Mesh advertising and scanning started successfully.")
+            Log.i(TAG, "Physical BLE Mesh advertising requested; waiting for callback.")
             return true
         } catch (e: SecurityException) {
+            _isPhysicalMeshRunning.value = false
+            _bleError.value = "Missing Bluetooth permissions to run the mesh."
             Log.e(TAG, "Missing Bluetooth permissions to run physical BLE operations: ${e.message}")
             return false
         } catch (e: Exception) {
+            _isPhysicalMeshRunning.value = false
+            _bleError.value = "Failed to start BLE: ${e.message}"
             Log.e(TAG, "Failed to start BLE: ${e.message}")
             return false
         }
@@ -252,11 +285,19 @@ class BluetoothMeshEngine(
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
             super.onStartSuccess(settingsInEffect)
+            _bleError.value = null
+            _isPhysicalMeshRunning.value = true
             Log.d(TAG, "BLE advertising successfully started.")
         }
 
         override fun onStartFailure(errorCode: Int) {
             super.onStartFailure(errorCode)
+            // This is the only signal that advertising actually failed — if
+            // we only log it, the screen keeps saying ACTIVE while no other
+            // phone can ever see this one.
+            _isPhysicalMeshRunning.value = false
+            _bleError.value = "Bluetooth advertising failed (code $errorCode). " +
+                "Other phones can't see this one."
             Log.e(TAG, "BLE advertising failed with code $errorCode")
         }
     }

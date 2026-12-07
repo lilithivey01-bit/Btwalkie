@@ -87,11 +87,9 @@ class MeshViewModel(
                 repository.updateMyId(profile.deviceId)
             }
         }
-        // Auto-start physical BLE mesh networking
-        viewModelScope.launch {
-            delay(500)
-            bleEngine.startRealBleMesh()
-        }
+        // No auto-start here: MeshTalkApp starts the mesh once, after the
+        // Bluetooth permissions are granted. Starting here too runs before
+        // permissions exist (SecurityException) and starts the mesh twice.
     }
 
     fun updateLocalProfile(username: String, avatar: String, isPrivate: Boolean) {
@@ -140,8 +138,13 @@ class MeshViewModel(
     val isPhysicalMeshRunning = bleEngine.isPhysicalMeshRunning
     val isBluetoothSupported = bleEngine.isBluetoothSupported
     val isBluetoothEnabled = bleEngine.isBluetoothEnabled
+    val bleError = bleEngine.bleError
     val batteryProjectionHours = bleEngine.batteryProjectionHours
     val meshRadioFrequency = bleEngine.meshRadioFrequency
+
+    fun refreshBluetoothState() {
+        bleEngine.refreshBluetoothState()
+    }
 
     fun sendText(text: String) {
         if (text.isBlank()) return

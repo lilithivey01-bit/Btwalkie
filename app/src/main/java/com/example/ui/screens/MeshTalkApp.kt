@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -150,23 +153,90 @@ fun MeshTalkApp(viewModel: MeshViewModel) {
                 }
             }
         } else {
-            // Permissions granted. Render application interface
+            // Permissions granted. Bluetooth still has to be on: without it
+            // the mesh silently never starts, so ask for it here instead of
+            // failing quietly.
             val context = LocalContext.current
-            LaunchedEffect(Unit) {
-                val serviceIntent = Intent(context, com.example.MeshService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(serviceIntent)
-                } else {
-                    context.startService(serviceIntent)
-                }
-                viewModel.togglePhysicalMesh(true)
+            val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsStateWithLifecycle()
+            val enableBluetoothLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult()
+            ) {
+                // Re-check the real state when the user comes back — the
+                // flow is only refreshed on a start attempt otherwise.
+                viewModel.refreshBluetoothState()
             }
-            
-            val localProfile by viewModel.localProfile.collectAsStateWithLifecycle()
-            if (localProfile.username == "UNKNOWN") {
-                OnboardingScreen(viewModel)
+            if (!isBluetoothEnabled) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, TacticalAmber, RoundedCornerShape(12.dp))
+                            .background(TacticalCardBg)
+                            .padding(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BluetoothDisabled,
+                            contentDescription = "Bluetooth off",
+                            tint = TacticalAmber,
+                            modifier = Modifier.size(54.dp)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "BLUETOOTH IS OFF",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = TacticalAmber,
+                            fontSize = 18.sp
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "The walkie-talkie mesh needs Bluetooth on to find nearby phones. Nothing can connect while it is off.",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Button(
+                            onClick = {
+                                enableBluetoothLauncher.launch(
+                                    Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = TacticalAmber, contentColor = Color.Black),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "TURN ON BLUETOOTH",
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
             } else {
-                MainTacticalInterface(viewModel)
+                LaunchedEffect(Unit) {
+                    val serviceIntent = Intent(context, com.example.MeshService::class.java)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(serviceIntent)
+                    } else {
+                        context.startService(serviceIntent)
+                    }
+                    viewModel.togglePhysicalMesh(true)
+                }
+
+                val localProfile by viewModel.localProfile.collectAsStateWithLifecycle()
+                if (localProfile.username == "UNKNOWN") {
+                    OnboardingScreen(viewModel)
+                } else {
+                    MainTacticalInterface(viewModel)
+                }
             }
         }
     }
@@ -302,6 +372,7 @@ fun MainTacticalInterface(viewModel: MeshViewModel) {
     val lowPowerActive by viewModel.lowPowerMode.collectAsStateWithLifecycle()
     val callSign by viewModel.callSign.collectAsStateWithLifecycle()
     val isPhysicalMeshRunning by viewModel.isPhysicalMeshRunning.collectAsStateWithLifecycle()
+    val bleError by viewModel.bleError.collectAsStateWithLifecycle()
     
     val pulseTransition = rememberInfiniteTransition(label = "pulse")
     val batteryPulse by pulseTransition.animateFloat(
@@ -366,6 +437,15 @@ fun MainTacticalInterface(viewModel: MeshViewModel) {
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 color = (if (isPhysicalMeshRunning) TacticalGreen else TacticalTextMuted).copy(alpha = 0.8f),
+                                fontSize = 9.sp
+                            )
+                        }
+                        bleError?.let { error ->
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = error,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color.Red,
                                 fontSize = 9.sp
                             )
                         }
@@ -632,7 +712,9 @@ fun RadioChatScreen(viewModel: MeshViewModel) {
                     fontSize = 11.sp,
                     color = if (lowPowerActive) TacticalAmber else TacticalGreen
                 )
-                val activePeersOnFreq = peers.count { it.status == "ACTIVE" && it.currentFrequency == groupKey }
+                // Peers advertise a short tag of the group key (first 8
+                // chars), not the full key, so match on the tag.
+                val activePeersOnFreq = peers.count { it.status == "ACTIVE" && it.currentFrequency == groupKey.take(8) }
                 Text(
                     text = "STATUS: $activePeersOnFreq ON FREQUENCY",
                     fontFamily = FontFamily.Monospace,
